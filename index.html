@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org https://services.arcgisonline.com; connect-src https://narayanpur-gaon-lands.akaakayeye.chatgpt.site">
+  <meta name="robots" content="noindex,nofollow">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#142c2a">
+  <meta name="description" content="An interactive workspace for the survey points and land boundaries of Narayanpur Gaon.">
+  <title>Narayanpur Gaon Lands</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d5145'/%3E%3Cpath d='m7 11 7-4 11 5-2 11-13 2zM14 7l2 10 9-5M16 17l-6 8m6-8 7 6' fill='none' stroke='%23cfede0' stroke-width='1.7'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./leaflet.css">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./leaflet.js"></script>
+  <script type="module" src="./pages-start.js"></script>
+</head>
+<body class="pages-locked">
+  <main id="pages-gate" class="pages-gate">
+    <button type="button" class="language-toggle" id="gate-language" aria-label="Switch language">Hi/En</button>
+    <section aria-labelledby="pages-title">
+      <h1 id="pages-title">Narayanpur Gaon Lands</h1>
+      <p>Enter the six-digit PIN to open the land map.</p>
+      <form id="pages-pin-form" method="post">
+        <label for="pages-pin">Map PIN</label>
+        <input id="pages-pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required>
+        <button class="standard-button primary" disabled>Open map</button>
+        <p id="pages-status" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+  </main>
+  <header class="masthead">
+    <button class="language-toggle" id="language-toggle" type="button" aria-label="Switch language">Hi/En</button>
+    <div class="brand-icon" data-icon="brand" aria-hidden="true"></div>
+    <div class="brand"><h1>Narayanpur Gaon Lands</h1><span>Land mapping workspace</span></div>
+    <div class="header-actions">
+      <span class="save-state" id="save-state" role="status"><i></i><span>Opening workspace</span></span>
+      <button class="icon-button top-button" id="undo" aria-label="Undo" title="Undo" data-icon="undo"></button>
+      <button class="icon-button top-button" id="redo" aria-label="Redo" title="Redo" data-icon="redo"></button>
+      <button class="export-button" id="data-button"><span data-icon="download"></span><span>Data</span></button>
+      <form class="lock-form" method="post" action="/lock"><button class="icon-button top-button" title="Lock map" aria-label="Lock map" data-icon="lock"></button></form>
+    </div>
+  </header>
+  <main class="workspace">
+    <aside class="sidebar" aria-label="Land data">
+      <nav class="tabs" aria-label="Workspace panels">
+        <button class="tab active" data-tab="plots" aria-controls="panel-plots" aria-expanded="true"><span data-icon="plot"></span>Plots</button>
+        <button class="tab" data-tab="points" aria-controls="panel-points" aria-expanded="false"><span data-icon="pin"></span>Points</button>
+        <button class="tab" data-tab="layers" aria-controls="panel-layers" aria-expanded="false"><span data-icon="layers"></span>Layers</button>
+      </nav>
+      <div class="editor-bar">
+        <label for="editor-name">Editor</label>
+        <select id="editor-name" aria-label="Editor name"></select>
+        <button class="text-button" id="history-button">History</button>
+        <button class="text-button draft-action" id="save-draft" hidden>Publish draft</button>
+        <span id="edit-status" aria-live="polite"></span>
+      </div>
+      <div class="panel" id="panel-plots">
+        <div class="panel-heading"><div><h2>Land plots</h2><p id="plot-summary"></p></div><button class="small-button add-button" id="new-plot" title="Draw a plot" aria-label="Draw a plot" data-icon="plus"></button></div>
+        <button class="standard-button select-entry" id="select-from-plots"><span data-icon="select"></span>Select points to measure</button>
+        <div class="measure-card">
+          <div class="measure-heading"><span><span data-icon="area"></span> <span id="measure-title">Total draft area</span></span><select id="area-unit" aria-label="Preferred area unit"></select></div>
+          <div class="measure-value" id="total-area">–</div>
+          <div class="measure-caption" id="total-caption"></div>
+          <div id="plot-area-details"></div>
+        </div>
+        <div class="section-heading"><h3>Boundaries</h3><button class="text-button" id="fit-all"><span data-icon="focus"></span>Fit all</button></div>
+        <div class="plot-list" id="plot-list"></div>
+        <p class="panel-note"><span data-icon="info"></span><span>Draft boundaries follow point order. Check them against the chakbandi map before relying on the measurements.</span></p>
+      </div>
+      <div class="panel" id="panel-points" hidden>
+        <div class="panel-heading"><div><h2>Survey points</h2><p id="point-summary"></p></div></div>
+        <button class="standard-button select-entry" id="select-from-points"><span data-icon="select"></span>Select points to measure</button>
+        <section id="selection-panel" class="selection-panel" aria-label="Selected boundary" hidden>
+          <h3 id="selection-title">Selected boundary</h3>
+          <p class="selection-hint" id="selection-hint" aria-live="polite"></p>
+          <div id="selection-area"></div>
+          <div id="selection-order"></div>
+          <label class="toggle-row shade-control"><span>Shade selected area</span><input type="checkbox" data-layer="shade"></label>
+          <div class="button-row">
+            <button class="text-button" id="order-around">Sort around centre</button>
+            <button class="text-button" id="selection-fit">Fit selection</button>
+          </div>
+        </section>
+        <div class="button-row point-actions"><button class="standard-button primary" id="new-point">Place point on map</button><button class="standard-button" id="enter-point">Enter coordinates</button></div>
+        <p class="panel-note point-hold-note">Long-press the map to add a point.</p>
+        <div class="point-filters"><input id="point-search" type="search" placeholder="Search points" aria-label="Search points"><select id="point-filter" aria-label="Filter points by plot"></select></div>
+        <div id="point-list" class="point-list"></div>
+      </div>
+      <div class="panel" id="panel-layers" hidden>
+        <div class="panel-heading"><div><h2>Map layers</h2><p>Choose what appears on the map.</p></div></div>
+        <section class="layer-section"><h3>Basemap and marks</h3>
+          <label class="field basemap-control">Basemap<select id="basemap"><option value="street">Street · OpenStreetMap</option><option value="terrain">Physical · Terrain</option><option value="satellite">Satellite · Esri</option><option value="none">No basemap</option></select></label>
+          <label class="toggle-row"><span>Plot boundaries</span><input type="checkbox" data-layer="plots"></label>
+          <label class="toggle-row"><span>Shade selected area</span><input type="checkbox" data-layer="shade"></label>
+          <label class="toggle-row"><span>Survey points</span><input type="checkbox" data-layer="points"></label>
+          <label class="toggle-row"><span>Point labels</span><input type="checkbox" data-layer="labels"></label>
+          <label class="toggle-row"><span>Intermediate points</span><input type="checkbox" data-layer="between"></label>
+          <label class="toggle-row"><span>Snap drawing to pins</span><input type="checkbox" data-layer="snap"></label>
+        </section>
+        <section class="layer-section"><h3>Local area units</h3>
+          <form id="bissa-form">
+            <label class="field">Square feet per bissa<input id="bissa-factor" type="number" inputmode="decimal" min="0.01" max="1000000" step="any" required></label>
+            <p class="dialog-note">Ghazipur default is 1,361.25 ft² per bissa. The bigha calculation uses 20 bissa.</p>
+            <button class="standard-button" type="submit">Save conversion</button>
+          </form>
+        </section>
+        <section class="layer-section overlay-section"><h3>BhuNaksha</h3>
+          <label class="toggle-row"><span>Show BhuNaksha layer</span><input type="checkbox" id="show-overlay"></label>
+          <p id="overlay-status"></p>
+          <div class="button-row"><button class="standard-button" id="view-reference">View supplied sheet</button><button class="text-button" id="use-reference" hidden>Use supplied sheet</button></div>
+          <p class="reference-links"><a href="https://upbhunaksha.gov.in/" target="_blank" rel="noopener">UP BhuNaksha</a> · <a href="https://upbhulekh.gov.in/GeoDashboard/public_report?distCode=195&amp;tehsilCode=00989" target="_blank" rel="noopener">Ghazipur village index</a></p>
+          <button class="standard-button" id="upload-overlay"><span data-icon="upload"></span><span>Upload scan</span></button>
+          <input type="file" id="overlay-file" accept="image/png,image/jpeg,image/webp" hidden>
+          <div id="overlay-settings" hidden>
+            <label class="field">Opacity<input type="range" id="overlay-opacity" min="10" max="100"></label>
+            <div class="button-row"><button class="standard-button" id="align-overlay">Align scan</button><button class="text-button danger" id="remove-overlay">Remove scan</button></div>
+          </div>
+        </section>
+      </div>
+    </aside>
+    <section class="map-area" aria-label="Interactive land map">
+      <div id="map"></div>
+      <div class="map-banner" id="map-banner"><span class="map-banner-icon" data-icon="layers"></span><div><strong id="map-title">Survey overview</strong><span id="map-subtitle">OpenStreetMap · WGS 84</span></div></div>
+      <aside class="sheet-inset" id="sheet-inset" aria-label="BhuNaksha reference" hidden>
+        <div><strong>BhuNaksha</strong><span>Alignment needed</span></div>
+        <img alt="Unaligned parcel sheet">
+        <button class="text-button" id="align-inset">Align on map</button>
+      </aside>
+      <div class="map-tools" aria-label="Map tools">
+        <div class="tool-group">
+          <button class="tool" data-mode="browse" title="Explore map" aria-label="Explore map" data-icon="cursor"></button>
+          <button class="tool" data-mode="select" title="Select points to measure" aria-label="Select points to measure" data-icon="select"></button>
+          <button class="tool" data-mode="add" title="Add point" aria-label="Add point" data-icon="pin"></button>
+          <button class="tool" data-mode="area" title="Draw area" aria-label="Draw area" data-icon="plot"></button>
+          <button class="tool" data-mode="distance" title="Measure distance" aria-label="Measure distance" data-icon="ruler"></button>
+        </div>
+        <div class="tool-group">
+          <button class="tool" id="zoom-in" title="Zoom in" aria-label="Zoom in" data-icon="plus"></button>
+          <button class="tool" id="zoom-out" title="Zoom out" aria-label="Zoom out" data-icon="minus"></button>
+          <button class="tool" id="map-fit" title="Fit all plots" aria-label="Fit all plots" data-icon="focus"></button>
+        </div>
+      </div>
+      <div id="tool-status" class="tool-status" hidden>
+        <div><strong id="tool-title"></strong><span id="tool-detail"></span></div>
+        <div class="button-row"><button class="text-button" id="tool-reference" hidden>View landmarks</button><button class="text-button" id="tool-back">Back</button><button class="standard-button" id="tool-cancel">Cancel</button><button class="standard-button primary" id="tool-finish">Finish</button></div>
+      </div>
+      <div class="map-legend"><span><i></i>Main point</span><span><i></i>Between point</span><span class="estimate-legend"><i></i>Estimate</span></div>
+      <div class="coords" id="map-coords" aria-live="off"></div>
+    </section>
+  </main>
+  <dialog id="dialog" aria-labelledby="dialog-title"><div class="dialog-head"><h2 id="dialog-title"></h2><button class="small-button" id="dialog-close" aria-label="Close dialog" data-icon="close"></button></div><div id="dialog-body"></div></dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
