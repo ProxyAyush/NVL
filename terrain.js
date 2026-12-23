@@ -248,7 +248,7 @@ export function terrainViewer(canvas,tr) {
     readout.hidden=!selected;
     if (selected) {
       const {point,p}=selected;
-      readout.textContent=point.id+(point.id==='M1' && model.walls.some(w=>w.m1) ? tr(' · Full-width step',' · पूरी चौड़ाई की मेड़'):'')+'   ·   '+(point.id==='M2' && model.house.startOutside ? tr('Beyond draft','अनुमान से बाहर') : '≈ '+p.z.toFixed(1)+' m')+
+      readout.textContent=point.id+(point.id==='M1' && model.walls.some(w=>w.m1) ? tr(' · Full-width step',' · पूरी चौड़ाई की मेड़'):'')+'   ·   '+(point.id==='M2' && model.house.startOutside ? tr('Beyond draft','अनुमान से बाहर') : tr('Drop ≈ ','गिरावट ≈ ')+(-p.z).toFixed(2)+' m')+
         '   ·   '+point.lat.toFixed(6)+'°, '+point.lng.toFixed(6)+'°';
     }
     // Compass and horizontal scale, in the same metric as the model.

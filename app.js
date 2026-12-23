@@ -80,13 +80,15 @@ function writeStore(db, data, sync) {
 }
 
 let property = hillSurvey ? 'ramgarh' : 'narayanpur';
+let openDrops = new URLSearchParams(window.location.search).get('view')==='ramgarh-drops';
 let openRelief = new URLSearchParams(window.location.search).get('view')==='ramgarh-3d';
 try {
+  openDrops ||= window.sessionStorage.getItem('y-lands-next-view')==='ramgarh-drops';
   openRelief ||= window.sessionStorage.getItem('y-lands-next-view')==='ramgarh-3d';
   window.sessionStorage.removeItem('y-lands-next-view');
 } catch {}
 try {
-  if (!openRelief && localStorage.getItem('y-lands-property') === 'narayanpur') property = 'narayanpur';
+  if (!openDrops && !openRelief && localStorage.getItem('y-lands-property') === 'narayanpur') property = 'narayanpur';
 } catch {}
 const isHill = () => property === 'ramgarh';
 const sharedRequest = (path,data) => request(path,data,property);
@@ -1426,6 +1428,7 @@ $('property').onchange = async () => {
   displayLand();
 };
 displayLand();
-if (openRelief && isHill()) $('plan-3d').click();
+if ((openRelief || openDrops) && isHill()) $('plan-3d').click();
+if (openDrops && isHill() && !$('dialog').open) $('point-drops').click();
 window.addEventListener('online',()=>{ if(sync.pending) void flushShared(); else void refreshShared(); });
 document.addEventListener('visibilitychange',()=>{ if (!document.hidden) void refreshShared(); });

@@ -109,3 +109,7 @@
 .terrace-row input[readonly]{background:#e9f0ef;color:#385751}
 .walk-table{font-size:.81rem}
 @media(max-width:420px){.walk-table{font-size:.73rem}.walk-table th,.walk-table td{padding-inline:2px}.terrace-row>div{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.drop-list td:last-child,.drop-list th:last-child{background:#dff2e9;color:#124b39}
+.drop-list td,.drop-list th{font-variant-numeric:tabular-nums}
+.drop-markers{line-height:1.8;font-size:.92rem;color:#104a42;margin-bottom:12px}
+@media(max-width:450px){.scene-footer button{padding-inline:6px}.scene-footer{max-width:98%}.scene-footer button{white-space:normal}}

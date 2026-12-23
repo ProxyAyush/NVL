@@ -40,6 +40,10 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
   el('plan-2d').onclick=()=>setScene(false);
   el('plan-3d').onclick=()=>setScene(true);
   el('scene-config').onclick=editModel;
+  const drops=document.createElement('button');
+  drops.id='scene-drops';
+  drops.onclick=pointDrops;
+  el('scene-config').before(drops);
   for (const input of document.querySelectorAll('[data-hill]')) {
     input.onchange=()=>{
       const state=getState();
@@ -66,6 +70,7 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
     const model=state.terrain;
     const [down,up]=walkProfile(model.readings);
     const m1=hill?.walls.find(w=>w.m1);
+    drops.textContent=tr('Drops','गिरावट');
     const assumed=tr('Assumed drop','अनुमानित गिरावट');
     document.querySelector('.model-flag span').textContent=assumed+' · '+meters(model.drop);
     const area=survey.purchasedNali * model.naliSqft * .09290304;
@@ -74,11 +79,13 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
     ui.innerHTML = '<div class="hill-stats"><div><span>'+tr('Purchased','खरीदी गई ज़मीन')+'</span><strong>'+survey.purchasedNali+' '+tr('nali','नाली')+'</strong><small>≈ '+area.toFixed(1)+' m²</small></div>'+
       '<div><span>'+assumed+'</span><strong>'+meters(model.drop)+'</strong><small>'+tr('Height unmeasured','ऊँचाई नहीं मापी गई')+'</small></div></div>'+
       '<div class="hill-actions"><button id="measurements">'+tr('Compare pins','माप मिलाएँ')+'</button><button id="edit-model">'+tr('Slope & house','ढलान और घर')+'</button></div>'+
+      '<button class="standard-button" id="point-drops" style="width:100%;margin-top:7px">'+tr('Point drops from P1–P2','P1–P2 से हर बिंदु की गिरावट')+'</button>'+
       '<p class="hill-note">'+(hill ? tr('Both 14 m ends are level. The other readings are slope distances. ','14 मीटर के दोनों सिरे समतल हैं। बाकी माप ढलान पर हैं। ')+
         (m1?tr('The step through M1 spans the plot. Terrace positions and lengths are provisional.','M1 की मेड़ दोनों किनारों तक जाती है। मेड़ों की जगह और लंबाई अनुमानित हैं।'):tr('Check the position of M1.','M1 की जगह जाँचें।'))+
         (hill.residual>.025?tr(' Check the 3D distances against the tape.',' 3D दूरियाँ माप से मिलाएँ।'):'') : reason())+'</p>'+
       '<div class="proposal"><div><span>'+tr('Slope distances','ढलान की लंबाई')+'</span><b>'+meters(down.total)+' / '+meters(up.total)+'</b></div>'+
       '<div><span>'+tr('Proposed house','प्रस्तावित घर')+'</span><b>'+summary+'</b></div></div>';
+    el('point-drops').onclick=pointDrops;
     el('measurements').onclick=compare;
     el('edit-model').onclick=editModel;
     el('hill-key').hidden=false;
@@ -158,6 +165,56 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
       dot.bindTooltip(label,{direction:'top'});
       if (browsing) dot.bindPopup(label);
     }
+  }
+
+  function pointDrops() {
+    if (!hill) {notify(reason());return;}
+    const state=getState();
+    const fixed=n=>n==null?'—':n.toFixed(2);
+    const readings=state.terrain.readings;
+    const csv=['Point,Previous point,Tape m,Horizontal run m,Model step drop m,Model drop below P1-P2 m,Assumed total drop m'];
+    function table(ids,lengths) {
+      const rows=ids.map((id,i)=>{
+        const k=id-1,j=ids[i-1]-1;
+        const drop=-hill.surveyHeights[k];
+        const change=i?drop+hill.surveyHeights[j]:null;
+        const tape=i?lengths[i-1]:null;
+        const a=hill.outline[k],b=hill.outline[j];
+        const run=i?Math.hypot(a.x-b.x,a.y-b.y):null;
+        csv.push(['P'+id,i?'P'+(j+1):'',tape,run?.toFixed(4),change?.toFixed(4),fixed(drop),state.terrain.drop].join(','));
+        return '<tr><th scope="row">P'+id+'</th><td>'+fixed(tape)+'</td><td>'+fixed(run)+'</td><td>'+fixed(change)+'</td><td><strong>'+fixed(drop)+'</strong></td></tr>';
+      }).join('');
+      return '<h3>P'+ids[0]+' – P'+ids.at(-1)+'</h3><table class="walk-table drop-list"><thead><tr><th>ID</th><th>'+tr('Tape','फीता')+'</th><th>'+tr('Run','क्षैतिज')+'</th><th>'+tr('Step ↓','अंतर ↓')+'</th><th>'+tr('Total ↓','कुल ↓')+'</th></tr></thead><tbody>'+rows+'</tbody></table>';
+    }
+    const banks=table([2,3,4,5,6,7],readings.slice(0,5))+table([1,14,13,12,11,10,9,8],readings.slice(5).reverse());
+    const markers=['M1','M2'].map(id=>{
+      const pin=state.points.find(p=>p.id===id);
+      if(!pin) return '';
+      const pos=hill.project(pin);
+      let inside=false;
+      for(let i=0,j=13;i<14;j=i++){
+        const a=hill.outline[i],b=hill.outline[j];
+        if((a.y>pos.y)!==(b.y>pos.y) && pos.x<(b.x-a.x)*(pos.y-a.y)/(b.y-a.y)+a.x) inside=!inside;
+      }
+      const d=inside?fixed(-hill.height(pos)):'';
+      csv.push([id,'','','','',d,state.terrain.drop].join(','));
+      return '<div><b>'+id+'</b> · '+(inside?d+' m':tr('Outside the model · unknown','मॉडल से बाहर · अज्ञात'))+'</div>';
+    }).join('');
+    showDialog(tr('Drop below P1–P2','P1–P2 से गिरावट'),
+      '<p class="dialog-note">'+tr('The upper 14 m edge is zero. Estimated drops in metres, using an assumed total of ','ऊपर की 14 मीटर की भुजा शून्य है। अनुमानित कुल गिरावट ')+fixed(state.terrain.drop)+' m.</p>'+
+      '<p class="dialog-note">'+tr('Step is the drop from the previous point. Total is the drop from the upper edge.','अंतर पिछले बिंदु से गिरावट है। कुल ऊपरी सिरे से गिरावट है।')+'</p>'+
+      (hill.residual>.025?'<p class="hill-note">'+tr('This layout differs from the tape by up to ','इस मॉडल में फीते के माप से अधिकतम अंतर ')+fixed(hill.residual)+' m.</p>':'')+
+      banks+'<div class="drop-markers">'+markers+'</div>'+
+      '<p class="dialog-note">'+tr('For a downhill segment, drop = √(tape² − horizontal run²). The run comes from the fitted plan. The model scales the drops to reach the assumed total on both sides. Custom terrace heights can change them. Interior points use the model surface. Values are rounded.','हर खंड की गिरावट = √(फीते का माप² − क्षैतिज दूरी²)। नक्शे की क्षैतिज दूरी से निकली गिरावट को दोनों तरफ कुल अनुमान के अनुपात में मिलाया है। अपनी मेड़ों की ऊँचाई बदलने पर आँकड़े बदल सकते हैं। अंदर के बिंदुओं की ऊँचाई मॉडल से है।')+'</p>'+
+      '<button type="button" class="standard-button" id="drops-csv">'+tr('Download CSV','CSV डाउनलोड करें')+'</button>');
+    el('dialog').scrollTop=0;
+    el('drops-csv').onclick=()=>{
+      const link=document.createElement('a');
+      link.href=URL.createObjectURL(new Blob([csv.join('\r\n')],{type:'text/csv;charset=utf-8'}));
+      link.download='Ramgarh-estimated-drops.csv';
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    };
   }
 
   function compare() {
