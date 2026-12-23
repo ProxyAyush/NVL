@@ -61,3 +61,13 @@ export function lengthValue(value) {
   return value >= 1000 ? (value / 1000).toFixed(3) + ' km' : value.toFixed(1) + ' m';
 }
 export const coord = value => Number(value).toFixed(6);
+
+// Display preferences never change the survey or its metre-based geometry.
+const metresPerUnit = {ft:.3048,m:1,yd:.9144};
+export function linearUnit(state, vertical=false) {
+  const key=vertical?state.dropUnit:state.lengthUnit;
+  const label=['ft','m','yd'].includes(key)?key:(vertical?'ft':'m');
+  const factor=metresPerUnit[label];
+  const value=(n,places=2)=>n==null?'—':(n/factor).toFixed(places);
+  return {label,factor,value,format:(n,digits=2)=>value(n,digits)+' '+label};
+}

@@ -3,7 +3,7 @@ import {hillSurvey, initialWorkspace, scanSource, sharedReference, systemEditor,
 import {sharedRequest as request} from './shared.js';
 import {makeHillWorkspace,validTerrain} from './land.js';
 import {setupHillside} from './hill-view.js';
-import {areaValue, coord, distance, lengthValue, lineLength, measurePolygon, units} from './geometry.js';
+import {areaValue, coord, distance, lengthValue as metricLength, linearUnit, lineLength, measurePolygon, units} from './geometry.js';
 
 const $ = id => document.getElementById(id);
 const icons = {
@@ -331,6 +331,7 @@ const getVertices = plot => plot.vertices.map(id => pointIndex.get(id)).filter(B
 const pinColor = point => isHill() && ['M1','M2'].includes(point.id) ? '#b24524' : point.kind === 'estimate' ? '#8b5a15' : state.plots.find(plot => plot.name === point.group)?.color
   ?? usage.get(point.id)?.[0]?.color ?? '#596861';
 const plotMeasurement = plot => measurePolygon(getVertices(plot));
+const lengthValue = n => isHill() ? linearUnit(state).format(n,1) : metricLength(n);
 const formatArea = (area, unit = state.unit) => areaValue(area,unit,state.bissaSqft,state.terrain?.naliSqft);
 const pickedPoints = () => picked.map(id => pointIndex.get(id)).filter(Boolean);
 

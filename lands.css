@@ -113,3 +113,7 @@
 .drop-list td,.drop-list th{font-variant-numeric:tabular-nums}
 .drop-markers{line-height:1.8;font-size:.92rem;color:#104a42;margin-bottom:12px}
 @media(max-width:450px){.scene-footer button{padding-inline:6px}.scene-footer{max-width:98%}.scene-footer button{white-space:normal}}
+.hill-units{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.hill-units .field{margin:0;min-width:0}
+.hill-units select{width:100%;min-width:0;padding:7px 5px}
+.drop-list thead th{line-height:1.3}

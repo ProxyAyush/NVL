@@ -1,3 +1,4 @@
+import {linearUnit} from './geometry.js';
 import {blend} from './land.js';
 
 // A small orthographic renderer. All vertices, including terrace risers, are
@@ -248,7 +249,7 @@ export function terrainViewer(canvas,tr) {
     readout.hidden=!selected;
     if (selected) {
       const {point,p}=selected;
-      readout.textContent=point.id+(point.id==='M1' && model.walls.some(w=>w.m1) ? tr(' · Full-width step',' · पूरी चौड़ाई की मेड़'):'')+'   ·   '+(point.id==='M2' && model.house.startOutside ? tr('Beyond draft','अनुमान से बाहर') : tr('Drop ≈ ','गिरावट ≈ ')+(-p.z).toFixed(2)+' m')+
+      readout.textContent=point.id+(point.id==='M1' && model.walls.some(w=>w.m1) ? tr(' · Full-width step',' · पूरी चौड़ाई की मेड़'):'')+'   ·   '+(point.id==='M2' && model.house.startOutside ? tr('Beyond draft','अनुमान से बाहर') : tr('Drop ≈ ','गिरावट ≈ ')+linearUnit(state,true).format(-p.z))+
         '   ·   '+point.lat.toFixed(6)+'°, '+point.lng.toFixed(6)+'°';
     }
     // Compass and horizontal scale, in the same metric as the model.
@@ -264,11 +265,12 @@ export function terrainViewer(canvas,tr) {
       ctx.closePath();ctx.fill();
       const N=offset(24);ctx.fillText('N',N.x,N.y);
     }
-    const m=[.1,.2,.5,1,2,5,10,20,50].filter(v=>v*scale<(width<450?60:95)).at(-1)??.1;
-    const L=m*scale;
+    const unit=linearUnit(state);
+    const m=[.1,.2,.5,1,2,5,10,20,50,100,200].filter(v=>v*unit.factor*scale<(width<450?60:95)).at(-1)??.1;
+    const L=m*unit.factor*scale;
     path({x:13,y:height-14},{x:13+L,y:height-14},'#45655a',2);
     for(const x of [13,13+L]) path({x,y:height-14},{x,y:height-19},'#45655a',2);
-    ctx.fillText(m+' m',13+L/2,height-27);
+    ctx.fillText(m+' '+unit.label,13+L/2,height-27);
   }
   function draw(){
     if (!mesh || scheduled) return;

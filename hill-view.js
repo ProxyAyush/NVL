@@ -1,16 +1,33 @@
 import {currentLanguage} from './i18n.js';
-import {distance,coord,measurePolygon} from './geometry.js';
+import {distance,coord,measurePolygon,linearUnit,areaValue} from './geometry.js';
 import {hillGeometry,terraceLevels,validTerrain,walkProfile} from './land.js';
 import {terrainViewer} from './terrain.js';
 
 const el = id => document.getElementById(id);
 const tr = (en,hi) => currentLanguage()==='hi' ? hi : en;
-const meters = n => n.toFixed(1)+' m';
-const field = (key,label,value,min,max,step='any') =>
+
+const rawField = (key,label,value,min,max,step='any') =>
   '<label class="field">'+label+'<input type="number" inputmode="decimal" name="'+key+
   '" value="'+value+'" min="'+min+'" max="'+max+'" step="'+step+'" required></label>';
 
 export function setupHillside({map,L,survey,getState,commit,showDialog,closeDialog,notify,browse,fit}) {
+  const length=()=>linearUnit(getState());
+  const vertical=()=>linearUnit(getState(),true);
+  const meters=n=>length().format(n,1);
+  const areaText=n=>areaValue(n,getState().unit,getState().bissaSqft,getState().terrain.naliSqft).join(' ');
+  function selectors() {
+    const pick=(key,label,unit)=>'<label class="field">'+label+'<select data-display-unit="'+key+'">'+
+      [['ft',tr('Feet','फ़ुट')],['m',tr('Metres','मीटर')],['yd',tr('Yards','गज़')]].map(([id,name])=>
+        '<option value="'+id+'" '+(unit.label===id?'selected':'')+'>'+name+' ('+id+')</option>').join('')+'</select></label>';
+    return '<div class="hill-units">'+pick('dropUnit',tr('Drops','गिरावट'),vertical())+
+      pick('lengthUnit',tr('Other lengths','बाकी लंबाइयाँ'),length())+'</div>';
+  }
+  function bindUnits(root,refresh) {
+    root.querySelectorAll('[data-display-unit]').forEach(select=>select.onchange=()=>{
+      commit({...getState(),[select.dataset.displayUnit]:select.value});
+      if(refresh) refresh();
+    });
+  }
   const plan = L.layerGroup().addTo(map);
   const raw = survey?.gps.map(([id,lat,lng,code])=>({id,lat,lng,code})) ?? [];
   const ui = el('hill-summary');
@@ -72,19 +89,20 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
     const m1=hill?.walls.find(w=>w.m1);
     drops.textContent=tr('Drops','गिरावट');
     const assumed=tr('Assumed drop','अनुमानित गिरावट');
-    document.querySelector('.model-flag span').textContent=assumed+' · '+meters(model.drop);
+    document.querySelector('.model-flag span').textContent=assumed+' · '+vertical().format(model.drop);
     const area=survey.purchasedNali * model.naliSqft * .09290304;
     const house=hill?.house;
     const summary=house?.width ? meters(house.width)+' × '+meters(house.length) : tr('Check M2 and M1','M2 और M1 जाँचें');
-    ui.innerHTML = '<div class="hill-stats"><div><span>'+tr('Purchased','खरीदी गई ज़मीन')+'</span><strong>'+survey.purchasedNali+' '+tr('nali','नाली')+'</strong><small>≈ '+area.toFixed(1)+' m²</small></div>'+
-      '<div><span>'+assumed+'</span><strong>'+meters(model.drop)+'</strong><small>'+tr('Height unmeasured','ऊँचाई नहीं मापी गई')+'</small></div></div>'+
-      '<div class="hill-actions"><button id="measurements">'+tr('Compare pins','माप मिलाएँ')+'</button><button id="edit-model">'+tr('Slope & house','ढलान और घर')+'</button></div>'+
+    ui.innerHTML = '<div class="hill-stats"><div><span>'+tr('Purchased','खरीदी गई ज़मीन')+'</span><strong>'+survey.purchasedNali+' '+tr('nali','नाली')+'</strong><small>≈ '+areaText(area)+'</small></div>'+
+      '<div><span>'+assumed+'</span><strong>'+vertical().format(model.drop)+'</strong><small>'+tr('Height unmeasured','ऊँचाई नहीं मापी गई')+'</small></div></div>'+
+      selectors()+'<div class="hill-actions"><button id="measurements">'+tr('Compare pins','माप मिलाएँ')+'</button><button id="edit-model">'+tr('Slope & house','ढलान और घर')+'</button></div>'+
       '<button class="standard-button" id="point-drops" style="width:100%;margin-top:7px">'+tr('Point drops from P1–P2','P1–P2 से हर बिंदु की गिरावट')+'</button>'+
-      '<p class="hill-note">'+(hill ? tr('Both 14 m ends are level. The other readings are slope distances. ','14 मीटर के दोनों सिरे समतल हैं। बाकी माप ढलान पर हैं। ')+
+      '<p class="hill-note">'+(hill ? tr('The two ends are level across their widths. The other readings are slope distances. ','दोनों सिरे चौड़ाई में समतल हैं। बाकी माप ढलान पर हैं। ')+
         (m1?tr('The step through M1 spans the plot. Terrace positions and lengths are provisional.','M1 की मेड़ दोनों किनारों तक जाती है। मेड़ों की जगह और लंबाई अनुमानित हैं।'):tr('Check the position of M1.','M1 की जगह जाँचें।'))+
         (hill.residual>.025?tr(' Check the 3D distances against the tape.',' 3D दूरियाँ माप से मिलाएँ।'):'') : reason())+'</p>'+
       '<div class="proposal"><div><span>'+tr('Slope distances','ढलान की लंबाई')+'</span><b>'+meters(down.total)+' / '+meters(up.total)+'</b></div>'+
       '<div><span>'+tr('Proposed house','प्रस्तावित घर')+'</span><b>'+summary+'</b></div></div>';
+    bindUnits(ui);
     el('point-drops').onclick=pointDrops;
     el('measurements').onclick=compare;
     el('edit-model').onclick=editModel;
@@ -170,9 +188,9 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
   function pointDrops() {
     if (!hill) {notify(reason());return;}
     const state=getState();
-    const fixed=n=>n==null?'—':n.toFixed(2);
+    const z=vertical(),dUnit=length(),fixed=z.value;
     const readings=state.terrain.readings;
-    const csv=['Point,Previous point,Tape m,Horizontal run m,Model step drop m,Model drop below P1-P2 m,Assumed total drop m'];
+    const csv=[`Point,Previous point,Tape ${dUnit.label},Horizontal run ${dUnit.label},Model step drop ${z.label},Model drop below P1-P2 ${z.label},Assumed total drop ${z.label}`];
     function table(ids,lengths) {
       const rows=ids.map((id,i)=>{
         const k=id-1,j=ids[i-1]-1;
@@ -181,10 +199,10 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
         const tape=i?lengths[i-1]:null;
         const a=hill.outline[k],b=hill.outline[j];
         const run=i?Math.hypot(a.x-b.x,a.y-b.y):null;
-        csv.push(['P'+id,i?'P'+(j+1):'',tape,run?.toFixed(4),change?.toFixed(4),fixed(drop),state.terrain.drop].join(','));
-        return '<tr><th scope="row">P'+id+'</th><td>'+fixed(tape)+'</td><td>'+fixed(run)+'</td><td>'+fixed(change)+'</td><td><strong>'+fixed(drop)+'</strong></td></tr>';
+        csv.push(['P'+id,i?'P'+(j+1):'',i?dUnit.value(tape,4):'',i?dUnit.value(run,4):'',i?fixed(change):'',fixed(drop),fixed(state.terrain.drop)].join(','));
+        return '<tr><th scope="row">P'+id+'</th><td>'+dUnit.value(tape)+'</td><td>'+dUnit.value(run)+'</td><td>'+fixed(change)+'</td><td><strong>'+fixed(drop)+'</strong></td></tr>';
       }).join('');
-      return '<h3>P'+ids[0]+' – P'+ids.at(-1)+'</h3><table class="walk-table drop-list"><thead><tr><th>ID</th><th>'+tr('Tape','फीता')+'</th><th>'+tr('Run','क्षैतिज')+'</th><th>'+tr('Step ↓','अंतर ↓')+'</th><th>'+tr('Total ↓','कुल ↓')+'</th></tr></thead><tbody>'+rows+'</tbody></table>';
+      return '<h3>P'+ids[0]+' – P'+ids.at(-1)+'</h3><table class="walk-table drop-list"><thead><tr><th>ID</th><th>'+tr('Tape','फीता')+'<br>'+dUnit.label+'</th><th>'+tr('Run','क्षैतिज')+'<br>'+dUnit.label+'</th><th>'+tr('Step ↓','अंतर ↓')+'<br>'+z.label+'</th><th>'+tr('Total ↓','कुल ↓')+'<br>'+z.label+'</th></tr></thead><tbody>'+rows+'</tbody></table>';
     }
     const banks=table([2,3,4,5,6,7],readings.slice(0,5))+table([1,14,13,12,11,10,9,8],readings.slice(5).reverse());
     const markers=['M1','M2'].map(id=>{
@@ -197,16 +215,17 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
         if((a.y>pos.y)!==(b.y>pos.y) && pos.x<(b.x-a.x)*(pos.y-a.y)/(b.y-a.y)+a.x) inside=!inside;
       }
       const d=inside?fixed(-hill.height(pos)):'';
-      csv.push([id,'','','','',d,state.terrain.drop].join(','));
-      return '<div><b>'+id+'</b> · '+(inside?d+' m':tr('Outside the model · unknown','मॉडल से बाहर · अज्ञात'))+'</div>';
+      csv.push([id,'','','','',d,fixed(state.terrain.drop)].join(','));
+      return '<div><b>'+id+'</b> · '+(inside?d+' '+z.label:tr('Outside the model · unknown','मॉडल से बाहर · अज्ञात'))+'</div>';
     }).join('');
     showDialog(tr('Drop below P1–P2','P1–P2 से गिरावट'),
-      '<p class="dialog-note">'+tr('The upper 14 m edge is zero. Estimated drops in metres, using an assumed total of ','ऊपर की 14 मीटर की भुजा शून्य है। अनुमानित कुल गिरावट ')+fixed(state.terrain.drop)+' m.</p>'+
+      selectors()+'<p class="dialog-note">'+tr('P1–P2 is the zero level. Assumed total drop ','P1–P2 शून्य स्तर है। अनुमानित कुल गिरावट ')+z.format(state.terrain.drop)+'.</p>'+
       '<p class="dialog-note">'+tr('Step is the drop from the previous point. Total is the drop from the upper edge.','अंतर पिछले बिंदु से गिरावट है। कुल ऊपरी सिरे से गिरावट है।')+'</p>'+
-      (hill.residual>.025?'<p class="hill-note">'+tr('This layout differs from the tape by up to ','इस मॉडल में फीते के माप से अधिकतम अंतर ')+fixed(hill.residual)+' m.</p>':'')+
+      (hill.residual>.025?'<p class="hill-note">'+tr('This layout differs from the tape by up to ','इस मॉडल में फीते के माप से अधिकतम अंतर ')+dUnit.format(hill.residual)+'.</p>':'')+
       banks+'<div class="drop-markers">'+markers+'</div>'+
-      '<p class="dialog-note">'+tr('For a downhill segment, drop = √(tape² − horizontal run²). The run comes from the fitted plan. The model scales the drops to reach the assumed total on both sides. Custom terrace heights can change them. Interior points use the model surface. Values are rounded.','हर खंड की गिरावट = √(फीते का माप² − क्षैतिज दूरी²)। नक्शे की क्षैतिज दूरी से निकली गिरावट को दोनों तरफ कुल अनुमान के अनुपात में मिलाया है। अपनी मेड़ों की ऊँचाई बदलने पर आँकड़े बदल सकते हैं। अंदर के बिंदुओं की ऊँचाई मॉडल से है।')+'</p>'+
+      '<p class="dialog-note">'+tr('Using the same unit for both distances, drop = √(tape² − horizontal run²). The result is converted to the selected drop unit. The run comes from the fitted plan. The model scales the drops to reach the assumed total on both sides. Custom terrace heights can change them. Interior points use the model surface. Values are rounded.','हर खंड की गिरावट = √(फीते का माप² − क्षैतिज दूरी²)। नक्शे की क्षैतिज दूरी से निकली गिरावट को दोनों तरफ कुल अनुमान के अनुपात में मिलाया है। अपनी मेड़ों की ऊँचाई बदलने पर आँकड़े बदल सकते हैं। अंदर के बिंदुओं की ऊँचाई मॉडल से है।')+'</p>'+
       '<button type="button" class="standard-button" id="drops-csv">'+tr('Download CSV','CSV डाउनलोड करें')+'</button>');
+    bindUnits(el('dialog-body'),pointDrops);
     el('dialog').scrollTop=0;
     el('drops-csv').onclick=()=>{
       const link=document.createElement('a');
@@ -224,7 +243,7 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
       const next=raw[(i+1)%14], a=positions.get(p.id), b=positions.get(next.id);
       const segment=i<14 ? p.id+'–'+next.id : p.id;
       const values=i<14
-        ? '<td>'+edgeValue(i)+'</td><td>'+distance(p,next).toFixed(1)+'</td><td>'+(a && b ? distance(a,b).toFixed(1) : '–')+'</td><td>'+(hill?hill.chords[i].toFixed(1):'–')+'</td>'
+        ? '<td>'+edgeValue(i)+'</td><td>'+length().value(distance(p,next),1)+'</td><td>'+(a && b ? length().value(distance(a,b),1) : '–')+'</td><td>'+(hill?length().value(hill.chords[i],1):'–')+'</td>'
         : '<td colspan="4">'+(i===14?tr('Full-width step · House end','पूरी मेड़ · घर का अंत'):tr('House start','घर की शुरुआत'))+'</td>';
       return '<tr><th>'+segment+'</th>'+values+'</tr>';
     }).join('');
@@ -232,15 +251,15 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
       const actual=positions.get(p.id);
       return '<tr><th><a target="_blank" rel="noopener" href="https://maps.app.goo.gl/'+p.code+'?g_st=aw">'+p.id+'</a></th>'+
         '<td>'+coord(p.lat)+'<br>'+coord(p.lng)+'</td><td>'+(actual ? coord(actual.lat)+'<br>'+coord(actual.lng) : '–')+'</td>'+
-        '<td>'+(actual ? distance(p,actual).toFixed(1) : '–')+'</td></tr>';
+        '<td>'+(actual ? length().value(distance(p,actual),1) : '–')+'</td></tr>';
     }).join('');
     showDialog(tr('Field walk and GPS','मैदानी माप और GPS'),
-      '<p class="dialog-note">'+tr('The original GPS lines cross at the top. The rectangular draft places P1 on the P14 side. ↔ marks a level width. ↘ and ↗ are direct tape distances between successive pins. GPS and plan show horizontal distances. 3D shows the distance between model pins. All values are in metres.','मूल GPS रेखाएँ ऊपर कटती हैं। आयताकार नक्शे में P1 को P14 की ओर रखा है। ↔ समतल चौड़ाई है। ↘ और ↗ दो बिंदुओं के बीच सीधा माप हैं। GPS और नक्शे की दूरियाँ क्षैतिज हैं। 3D में मॉडल की सीधी दूरी है। सभी माप मीटर में हैं।')+'</p>'+
+      '<p class="dialog-note">'+tr('The original GPS lines cross at the top. The rectangular draft places P1 on the P14 side. ↔ marks a level width. ↘ and ↗ are direct tape distances between successive pins. GPS and plan show horizontal distances. 3D shows the distance between model pins. Units · '+length().label+'.','मूल GPS रेखाएँ ऊपर कटती हैं। आयताकार नक्शे में P1 को P14 की ओर रखा है। ↔ समतल चौड़ाई है। ↘ और ↗ दो बिंदुओं के बीच सीधा माप हैं। GPS और नक्शे की दूरियाँ क्षैतिज हैं। 3D में मॉडल की सीधी दूरी है। इकाई · '+length().label+'।')+'</p>'+
       '<button class="standard-button" id="gps-toggle">'+(state.view.gps ? tr('Hide original GPS','मूल GPS छिपाएँ') : tr('Show original GPS','मूल GPS दिखाएँ'))+'</button>'+
       '<table class="walk-table"><thead><tr><th>'+tr('Edge','भुजा')+'</th><th>'+tr('Field','माप')+'</th><th>GPS</th><th>'+tr('Plan','नक्शा')+'</th><th>3D</th></tr></thead><tbody>'+rows+'</tbody></table>'+
-      '<p class="dialog-note">'+tr('Distances in metres. M2 to M1 measures ','दूरियाँ मीटर में हैं। मूल GPS में M2 से M1 ')+meters(distance(raw[14],raw[15]))+
+      '<p class="dialog-note">'+tr('M2 to M1 measures ','मूल GPS में M2 से M1 ')+meters(distance(raw[14],raw[15]))+
       tr(' between the original pins.',' है।')+'</p><h3>'+tr('Coordinates and shift','निर्देशांक और अंतर')+'</h3>'+
-      '<table class="walk-table"><thead><tr><th>ID</th><th>GPS</th><th>'+tr('Plan','नक्शा')+'</th><th>Δ m</th></tr></thead><tbody>'+coords+'</tbody></table>');
+      '<table class="walk-table"><thead><tr><th>ID</th><th>GPS</th><th>'+tr('Plan','नक्शा')+'</th><th>Δ '+length().label+'</th></tr></thead><tbody>'+coords+'</tbody></table>');
     el('gps-toggle').onclick=()=>{
       closeDialog();setScene(false);browse();
       commit({...state,view:{...state.view,gps:!state.view.gps}});
@@ -252,12 +271,27 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
   function editModel() {
     const state=getState();
     const m=state.terrain;
+    const unitsFor=key=>/^(drop|z[0-9]+)$/.test(key)?vertical():/^(width|inset|garden|reading[0-9]+)$/.test(key)?length():null;
+    const original=new Map();
+    function display(key,value) {
+      const unit=unitsFor(key);
+      if (!unit) return value;
+      const output=+unit.value(value,4);
+      original.set(key,{output,value});
+      return output;
+    }
+    function field(key,label,value,min,max,step) {
+      const unit=unitsFor(key);
+      if (!unit) return rawField(key,label,value,min,max,step);
+      return rawField(key,label.replace(/ *\((m|मी\.)\)$/,'')+' ('+unit.label+')',display(key,value),
+        +unit.value(min,4),+unit.value(max,4),step);
+    }
     if (!hill) {notify(reason());return;}
     const levels=terraceLevels(m,[hill.left,hill.right],hill.anchor);
     const house=hill?.house;
     showDialog(tr('Slope and house','ढलान और घर'),`
     <form id="model-form">
-      <p class="dialog-note">${tr('P1–P2 and P7–P8 are level at different heights. The draft uses a trial drop of 12 m. The tape lengths alone cannot tell us the height difference. Changing the drop keeps the plan fixed. Compare pins checks the resulting 3D lengths.','P1–P2 और P7–P8 अलग ऊँचाइयों पर समतल हैं। यहाँ 12 मीटर अनुमानित गिरावट है। ढलान के माप से अकेले ऊँचाई तय नहीं होती। गिरावट बदलने पर नक्शा स्थिर रहता है। 3D दूरियाँ माप से मिला सकते हैं।')}</p>
+      <p class="dialog-note">${tr('P1–P2 and P7–P8 are level at different heights. The tape lengths alone cannot tell us the height difference. Changing the drop keeps the plan fixed. Compare pins checks the resulting 3D lengths.','P1–P2 और P7–P8 अलग ऊँचाइयों पर समतल हैं। ढलान के माप से अकेले ऊँचाई तय नहीं होती। गिरावट बदलने पर नक्शा स्थिर रहता है। 3D दूरियाँ माप से मिला सकते हैं।')}</p>
       <div class="field-grid">
         ${field('drop',tr('Trial drop (m)','अनुमानित गिरावट (मी.)'),m.drop,0,60)}
         ${field('terraces',tr('Terraces','सीढ़ीदार खेत'),m.terraces,2,16,1)}
@@ -265,7 +299,7 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
         ${field('naliSqft',tr('ft² per nali','वर्ग फ़ुट प्रति नाली'),m.naliSqft,1,100000)}
       </div>
       <details>
-        <summary>${tr('Slope distances (m)','ढलान की दूरियाँ (मी.)')}</summary>
+        <summary>${tr('Slope distances','ढलान की दूरियाँ')}</summary>
         <div class="field-grid">${m.readings.map((d,i)=>{
           const a=i<5?i+2:i+3;
           return field('reading'+i,'P'+a+'–P'+(a%14+1)+(i<5?' ↘':' ↗'),d,.01,100);
@@ -293,7 +327,11 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
       </div>
     </form>`);
     const form=el('model-form');
-    const read=k=>form.elements.namedItem(k).valueAsNumber;
+    const read=k=>{
+      const n=form.elements.namedItem(k).valueAsNumber;
+      if (original.get(k)?.output===n) return original.get(k).value;
+      return n*(unitsFor(k)?.factor??1);
+    };
     const controls=el('wall-inputs');
     const custom=el('custom-walls');
     let edgeRows;
@@ -328,7 +366,7 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
       const proposal=layout?.house;
       el('layout-preview').textContent=proposal?.width ?
         tr('Fitted house','नक्शे में घर')+' · '+meters(proposal.width)+' × '+meters(proposal.length)+' · '+
-          (proposal.width*proposal.length).toFixed(1)+' m² · '+proposal.trees.length+' '+tr('trees','पेड़') : '';
+          areaText(proposal.width*proposal.length)+' · '+proposal.trees.length+' '+tr('trees','पेड़') : '';
       if (layout && layout.residual>.025) el('layout-preview').textContent+=tr(' · Largest tape difference ',' · माप से सबसे बड़ा अंतर ')+meters(layout.residual);
       return layout;
     }
@@ -348,10 +386,10 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
     el('model-reset').onclick=()=>{
       const defaults=survey.assumptions;
       for(const key of Object.keys(defaults)) {
-        if (key!=='levels') form.elements.namedItem(key).value=key==='skew'?defaults[key]*100:defaults[key];
+        if (key!=='levels') form.elements.namedItem(key).value=key==='skew'?defaults[key]*100:display(key,defaults[key]);
       }
       custom.checked=false;
-      readings.forEach((r,i)=>{form.elements.namedItem('reading'+i).value=r;});
+      readings.forEach((r,i)=>{form.elements.namedItem('reading'+i).value=display('reading'+i,r);});
       renderEdges(terraceLevels({...defaults,readings},[hill.left,hill.right],hill.anchor));
       preview();
     };
