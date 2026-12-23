@@ -29,7 +29,7 @@ form.addEventListener('submit',async event=>{
     if (!Array.isArray(payload.rows) || typeof payload.scan !== 'string' || !payload.scan.startsWith('data:image/webp;base64,')) {
       throw new Error('Invalid map response');
     }
-    loadSurvey(payload.rows,payload.scan);
+    loadSurvey(payload.rows,payload.scan,payload.hill);
     setSharedAccess(new URL(unlockUrl).origin,payload.access);
     gate.hidden = true;
     document.body.classList.remove('pages-locked');

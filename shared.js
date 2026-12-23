@@ -6,12 +6,14 @@ export function setSharedAccess(origin,token) {
   accessToken = token;
 }
 
-export async function sharedRequest(path = '',data) {
+export async function sharedRequest(path = '',data,land = 'narayanpur') {
+  const url = new URL('/api/workspace'+path,apiOrigin || window.location.origin);
+  if (land === 'ramgarh') url.searchParams.set('land',land);
   const headers = {};
   if (accessToken) headers.Authorization = 'Bearer '+accessToken;
   if (data !== undefined) headers['Content-Type'] = 'application/json';
   const body = data === undefined ? undefined : JSON.stringify(data);
-  const response = await fetch(apiOrigin+'/api/workspace'+path,{
+  const response = await fetch(url.href,{
     method:data === undefined ? 'GET' : 'POST',
     headers,
     credentials:accessToken ? 'omit' : 'same-origin',

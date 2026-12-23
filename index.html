@@ -6,11 +6,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#142c2a">
-  <meta name="description" content="An interactive workspace for the survey points and land boundaries of Narayanpur Gaon.">
-  <title>Narayanpur Gaon Lands</title>
+  <meta name="description" content="Map land, compare boundary measurements and explore terraced terrain in 3D.">
+  <title>Y-Lands</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d5145'/%3E%3Cpath d='m7 11 7-4 11 5-2 11-13 2zM14 7l2 10 9-5M16 17l-6 8m6-8 7 6' fill='none' stroke='%23cfede0' stroke-width='1.7'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./leaflet.css">
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./lands.css">
   <script defer src="./leaflet.js"></script>
   <script type="module" src="./pages-start.js"></script>
 </head>
@@ -18,7 +19,7 @@
   <main id="pages-gate" class="pages-gate">
     <button type="button" class="language-toggle" id="gate-language" aria-label="Switch language">Hi/En</button>
     <section aria-labelledby="pages-title">
-      <h1 id="pages-title">Narayanpur Gaon Lands</h1>
+      <h1 id="pages-title">Y-Lands</h1>
       <p>Enter the six-digit PIN to open the land map.</p>
       <form id="pages-pin-form" method="post">
         <label for="pages-pin">Map PIN</label>
@@ -31,7 +32,11 @@
   <header class="masthead">
     <button class="language-toggle" id="language-toggle" type="button" aria-label="Switch language">Hi/En</button>
     <div class="brand-icon" data-icon="brand" aria-hidden="true"></div>
-    <div class="brand"><h1>Narayanpur Gaon Lands</h1><span>Land mapping workspace</span></div>
+    <div class="brand"><h1>Y-Lands</h1></div>
+    <select id="property" aria-label="Property">
+      <option value="ramgarh">Ramgarh</option>
+      <option value="narayanpur">Narayanpur</option>
+    </select>
     <div class="header-actions">
       <span class="save-state" id="save-state" role="status"><i></i><span>Opening workspace</span></span>
       <button class="icon-button top-button" id="undo" aria-label="Undo" title="Undo" data-icon="undo"></button>
@@ -56,6 +61,7 @@
       </div>
       <div class="panel" id="panel-plots">
         <div class="panel-heading"><div><h2>Land plots</h2><p id="plot-summary"></p></div><button class="small-button add-button" id="new-plot" title="Draw a plot" aria-label="Draw a plot" data-icon="plus"></button></div>
+        <section id="hill-summary" hidden></section>
         <button class="standard-button select-entry" id="select-from-plots"><span data-icon="select"></span>Select points to measure</button>
         <div class="measure-card">
           <div class="measure-heading"><span><span data-icon="area"></span> <span id="measure-title">Total draft area</span></span><select id="area-unit" aria-label="Preferred area unit"></select></div>
@@ -65,7 +71,7 @@
         </div>
         <div class="section-heading"><h3>Boundaries</h3><button class="text-button" id="fit-all"><span data-icon="focus"></span>Fit all</button></div>
         <div class="plot-list" id="plot-list"></div>
-        <p class="panel-note"><span data-icon="info"></span><span>Draft boundaries follow point order. Check them against the chakbandi map before relying on the measurements.</span></p>
+        <p class="panel-note" id="survey-note"><span data-icon="info"></span><span>Draft boundaries follow point order. Check them against the chakbandi map before relying on the measurements.</span></p>
       </div>
       <div class="panel" id="panel-points" hidden>
         <div class="panel-heading"><div><h2>Survey points</h2><p id="point-summary"></p></div></div>
@@ -97,7 +103,15 @@
           <label class="toggle-row"><span>Intermediate points</span><input type="checkbox" data-layer="between"></label>
           <label class="toggle-row"><span>Snap drawing to pins</span><input type="checkbox" data-layer="snap"></label>
         </section>
-        <section class="layer-section"><h3>Local area units</h3>
+        <section class="layer-section" id="hill-layers" hidden>
+          <h3>Hillside plan</h3>
+          <label class="toggle-row"><span>Original GPS trace</span><input type="checkbox" data-hill="gps"></label>
+          <label class="toggle-row"><span>Field distances</span><input type="checkbox" data-hill="lengths"></label>
+          <label class="toggle-row"><span>Terrace edges</span><input type="checkbox" data-hill="steps"></label>
+          <label class="toggle-row"><span>House proposal</span><input type="checkbox" data-hill="house"></label>
+          <label class="toggle-row"><span>Garden and trees</span><input type="checkbox" data-hill="garden"></label>
+        </section>
+        <section class="layer-section" id="local-bissa"><h3>Local area units</h3>
           <form id="bissa-form">
             <label class="field">Square feet per bissa<input id="bissa-factor" type="number" inputmode="decimal" min="0.01" max="1000000" step="any" required></label>
             <p class="dialog-note">Ghazipur default is 1,361.25 ft² per bissa. The bigha calculation uses 20 bissa.</p>
@@ -120,6 +134,25 @@
     </aside>
     <section class="map-area" aria-label="Interactive land map">
       <div id="map"></div>
+      <div id="hill-views" hidden>
+        <button id="plan-2d" aria-pressed="true">2D</button>
+        <button id="plan-3d" aria-pressed="false">3D</button>
+      </div>
+      <div id="hill-scene" hidden>
+        <canvas id="hill-canvas" tabindex="0" role="img" aria-label="Interactive 3D terrain"></canvas>
+        <div class="model-flag"><strong>Ramgarh</strong><span>Illustrative terrain</span></div>
+        <div class="scene-buttons">
+          <button id="scene-in" aria-label="Zoom in">+</button>
+          <button id="scene-out" aria-label="Zoom out">−</button>
+          <button id="scene-home" aria-label="Reset view" data-icon="focus"></button>
+          <button id="scene-labels" aria-label="Point labels" aria-pressed="true">P</button>
+        </div>
+        <div class="scene-footer">
+          <button id="scene-angle">Side view</button>
+          <button id="scene-config">Edit slope</button>
+        </div>
+        <output id="scene-readout" hidden></output>
+      </div>
       <div class="map-banner" id="map-banner"><span class="map-banner-icon" data-icon="layers"></span><div><strong id="map-title">Survey overview</strong><span id="map-subtitle">OpenStreetMap · WGS 84</span></div></div>
       <aside class="sheet-inset" id="sheet-inset" aria-label="BhuNaksha reference" hidden>
         <div><strong>BhuNaksha</strong><span>Alignment needed</span></div>
@@ -144,7 +177,7 @@
         <div><strong id="tool-title"></strong><span id="tool-detail"></span></div>
         <div class="button-row"><button class="text-button" id="tool-reference" hidden>View landmarks</button><button class="text-button" id="tool-back">Back</button><button class="standard-button" id="tool-cancel">Cancel</button><button class="standard-button primary" id="tool-finish">Finish</button></div>
       </div>
-      <div class="map-legend"><span><i></i>Main point</span><span><i></i>Between point</span><span class="estimate-legend"><i></i>Estimate</span></div>
+      <div id="hill-key" hidden></div><div class="map-legend"><span><i></i>Main point</span><span><i></i>Between point</span><span class="estimate-legend"><i></i>Estimate</span></div>
       <div class="coords" id="map-coords" aria-live="off"></div>
     </section>
   </main>

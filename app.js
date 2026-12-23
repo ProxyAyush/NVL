@@ -1,6 +1,8 @@
 import {currentLanguage} from './i18n.js';
-import {initialWorkspace, scanSource, sharedReference, systemEditor, upgradeWorkspace} from './seed.js';
-import {sharedRequest} from './shared.js';
+import {hillSurvey, initialWorkspace, scanSource, sharedReference, systemEditor, upgradeWorkspace} from './seed.js';
+import {sharedRequest as request} from './shared.js';
+import {makeHillWorkspace,validTerrain} from './land.js';
+import {setupHillside} from './hill-view.js';
 import {areaValue, coord, distance, lengthValue, lineLength, measurePolygon, units} from './geometry.js';
 
 const $ = id => document.getElementById(id);
@@ -53,7 +55,7 @@ function notify(message) {
 
 function openStore() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('narayanpur-land-map',1);
+    const request = indexedDB.open(isHill() ? 'y-lands-ramgarh' : 'narayanpur-land-map',1);
     request.onupgradeneeded = () => request.result.createObjectStore('projects');
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -77,8 +79,27 @@ function writeStore(db, data, sync) {
   });
 }
 
-const seed = initialWorkspace();
-const sharedData = ({points,plots,surveyRevision,bissaSqft}) => ({points,plots,surveyRevision,bissaSqft});
+let property = hillSurvey ? 'ramgarh' : 'narayanpur';
+let openRelief = new URLSearchParams(window.location.search).get('view')==='ramgarh-3d';
+try {
+  openRelief ||= window.sessionStorage.getItem('y-lands-next-view')==='ramgarh-3d';
+  window.sessionStorage.removeItem('y-lands-next-view');
+} catch {}
+try {
+  if (!openRelief && localStorage.getItem('y-lands-property') === 'narayanpur') property = 'narayanpur';
+} catch {}
+const isHill = () => property === 'ramgarh';
+const sharedRequest = (path,data) => request(path,data,property);
+const sharedData = ({points,plots,surveyRevision,bissaSqft,land,terrain}) => ({
+  points,plots,surveyRevision,bissaSqft,...(land === 'ramgarh' ? {land,terrain} : {})
+});
+function startingWorkspace() {
+  const defaults = initialWorkspace();
+  if (!isHill()) return defaults;
+  return {...defaults,...makeHillWorkspace(hillSurvey),unit:'m2',overlay:null,
+    view:{gps:false,steps:true,lengths:true,house:true,garden:true}};
+}
+let seed = startingWorkspace();
 const dataChanged = (a,b) => JSON.stringify(sharedData(a)) !== JSON.stringify(sharedData(b));
 let state = seed;
 let database;
@@ -89,6 +110,9 @@ let historyHasMore = false;
 let saving = false;
 let hadLocalWorkspace = false;
 let latestRequest = 0;
+let changingLand = false;
+$('property').value = property;
+$('property').disabled = !hillSurvey;
 
 function saveLocal() {
   if (!database) return Promise.resolve();
@@ -111,28 +135,37 @@ function takeRemote(data) {
   }
   sync.version = data.version;
 }
-try {
-  database = await openStore();
-  const [stored,storedSync] = await Promise.all([readStore(database),readStore(database,'workspace-sync')]);
-  hadLocalWorkspace = Boolean(stored);
-  if (stored) state = upgradeWorkspace(stored);
-  if (storedSync) sync = {...sync,...storedSync};
-  if (sync.editor) editors = [sync.editor];
-  if (sync.pending && sync.pending.workspace.surveyRevision !== state.surveyRevision) {
-    const migrateDraft = draft => ({...draft,id:crypto.randomUUID(),workspace:sharedData(upgradeWorkspace({...state,...draft.workspace}))});
-    sync.pending = migrateDraft(sync.pending);
-    sync.queued = sync.queued.map(migrateDraft);
+async function loadLand() {
+  database = undefined;
+  sync = {version:0,pending:null,queued:[],editor:'',previous:null};
+  hadLocalWorkspace = false;
+  editors = [];
+  history = [];
+  historyHasMore = false;
+  try {
+    database = await openStore();
+    const [stored,storedSync] = await Promise.all([readStore(database),readStore(database,'workspace-sync')]);
+    hadLocalWorkspace = Boolean(stored);
+    if (stored) state = upgradeWorkspace(stored);
+    if (storedSync) sync = {...sync,...storedSync};
+    if (sync.editor) editors = [sync.editor];
+    if (sync.pending && sync.pending.workspace.surveyRevision !== state.surveyRevision) {
+      const migrateDraft = draft => ({...draft,id:crypto.randomUUID(),workspace:sharedData(upgradeWorkspace({...state,...draft.workspace}))});
+      sync.pending = migrateDraft(sync.pending);
+      sync.queued = sync.queued.map(migrateDraft);
+    }
+  } catch {
+    notify('Browser storage is unavailable. Use Data to back up any edits.');
   }
-} catch {
-  notify('Browser storage is unavailable. Use Data to back up any edits.');
+  try {
+    takeRemote(await sharedRequest());
+    setStatus(sync.pending ? 'Local draft waiting to save' : 'Shared workspace ready');
+  } catch {
+    setStatus('Shared saving unavailable',true);
+  }
+  await saveLocal();
 }
-try {
-  takeRemote(await sharedRequest());
-  setStatus(sync.pending ? 'Local draft waiting to save' : 'Shared workspace ready');
-} catch {
-  setStatus('Shared saving unavailable',true);
-}
-await saveLocal();
+await loadLand();
 
 function editorOptions() {
   return '<option value="">Choose your name</option>'+editors.map(name=>'<option data-no-translate value="'+escapeHtml(name)+'">'+escapeHtml(name)+'</option>').join('')
@@ -190,7 +223,7 @@ function save(previous) {
   void saveLocal();
 }
 async function refreshShared(force = false) {
-  if (saving || (!force && (sync.pending || $('dialog').open))) return;
+  if (changingLand || saving || (!force && (sync.pending || $('dialog').open))) return;
   const request = ++latestRequest;
   try {
     const data = await sharedRequest();
@@ -215,7 +248,10 @@ async function refreshShared(force = false) {
 
 const undo = [];
 const redo = [];
-let selectedPlot = state.plots.find(plot => plot.id === 'P')?.id ?? null;
+function firstPlot() {
+  return state.plots.find(plot => plot.id === (isHill() ? 'hill' : 'P'))?.id ?? state.plots[0]?.id ?? null;
+}
+let selectedPlot = firstPlot();
 let selectedPoint = null;
 let tab = 'plots';
 let mode = 'browse';
@@ -229,6 +265,7 @@ let plotIndex = new Map();
 let pointIndex = new Map();
 const usage = new Map();
 function commit(next) {
+  if (changingLand) return;
   const previous = state;
   undo.push(state);
   if (undo.length > 40) undo.shift();
@@ -289,14 +326,14 @@ focusOutline.innerHTML = '<path class="focus-fill"/><path class="focus-halo"/><p
 $('map').append(focusOutline);
 const markerById = new Map();
 const getVertices = plot => plot.vertices.map(id => pointIndex.get(id)).filter(Boolean);
-const pinColor = point => point.kind === 'estimate' ? '#8b5a15' : state.plots.find(plot => plot.name === point.group)?.color
+const pinColor = point => isHill() && ['M1','M2'].includes(point.id) ? '#b24524' : point.kind === 'estimate' ? '#8b5a15' : state.plots.find(plot => plot.name === point.group)?.color
   ?? usage.get(point.id)?.[0]?.color ?? '#596861';
 const plotMeasurement = plot => measurePolygon(getVertices(plot));
-const formatArea = (area, unit = state.unit) => areaValue(area,unit,state.bissaSqft);
+const formatArea = (area, unit = state.unit) => areaValue(area,unit,state.bissaSqft,state.terrain?.naliSqft);
 const pickedPoints = () => picked.map(id => pointIndex.get(id)).filter(Boolean);
 
 function areaDetails(result) {
-  const rows = Object.keys(units).map(unit => {
+  const rows = Object.keys(units).filter(unit=>isHill() ? unit!=='bissa' && unit!=='bigha' : unit!=='nali').map(unit => {
     const [value,label] = formatArea(result.area,unit);
     return '<div><dt>'+label+'</dt><dd>'+value+'</dd></div>';
   });
@@ -311,22 +348,25 @@ function fit(points, maxZoom = 20, animate = false) {
     return;
   }
   const bounds = L.latLngBounds(points);
-  const options = {paddingTopLeft:[28,69],paddingBottomRight:[65,59],maxZoom};
+  const options = {paddingTopLeft:[isHill()?46:28,isHill()?88:69],paddingBottomRight:[isHill()?84:65,isHill()?78:59],maxZoom};
   if (animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) map.flyToBounds(bounds,{...options,duration:.52});
   else map.fitBounds(bounds,options);
 }
 function fitAll() {
+  hill.closeScene();
   selectedPoint = selectedPlot = null;
   render();
-  fit(state.points,18.5);
+  fit(state.points,isHill() ? 22.5 : 18.5);
 }
 function choosePlot(plot) {
+  hill.closeScene();
   selectedPlot = plot.id;
   selectedPoint = null;
   render();
-  fit(getVertices(plot),21,true);
+  fit(getVertices(plot),isHill() ? 22.5 : 21,true);
 }
 function choosePoint(point, center = true) {
+  hill.closeScene();
   selectedPoint = point.id;
   selectedPlot = null;
   render();
@@ -392,7 +432,7 @@ map.on('move zoom resize',drawScan);
 function drawFocusedBoundary() {
   const plot = mode === 'browse' ? plotIndex.get(selectedPlot) : undefined;
   const points = plot ? getVertices(plot) : [];
-  if (points.length < 2) {
+  if (points.length < 2 || !state.layers.plots || !plot.visible) {
     focusOutline.classList.remove('active');
     return;
   }
@@ -413,6 +453,7 @@ map.on('mousemove', event => updateCoordinates(event.latlng));
 map.on('moveend', () => updateCoordinates(map.getCenter()));
 
 function renderMap() {
+  if (changingLand) return;
   const activeBasemap = state.layers.base ? state.basemap : 'none';
   for (const [id,layer] of Object.entries(tileLayers)) {
     if (id === activeBasemap && !map.hasLayer(layer)) layer.addTo(map);
@@ -424,7 +465,7 @@ function renderMap() {
   markerById.clear();
   const currentPlot = plotIndex.get(selectedPlot);
   const currentPoint = pointIndex.get(selectedPoint);
-  $('map-title').textContent = currentPlot?.name ?? currentPoint?.name ?? 'Survey overview';
+  $('map-title').textContent = (isHill() && currentPlot?.id==='hill' ? 'Ramgarh · Plan estimate' : currentPlot?.name) ?? currentPoint?.name ?? 'Survey overview';
   const result = currentPlot ? plotMeasurement(currentPlot) : null;
   $('map-subtitle').textContent = currentPoint ? coord(currentPoint.lat) + ', ' + coord(currentPoint.lng)
     : result?.area ? formatArea(result.area).join(' ') + ' · ' + lengthValue(result.perimeter) + ' perimeter'
@@ -434,7 +475,7 @@ function renderMap() {
     const result = measurePolygon(points);
     const selected = plot.id === selectedPlot;
     if (points.length < 2) return;
-    const options = {color:plot.color,weight:selected ? 2 : 2.6,fillOpacity:selected ? 0 : .16,dashArray:result.error ? '6 5' : undefined};
+    const options = {color:plot.color,weight:selected ? 2 : 2.6,fillOpacity:selected || !state.layers.shade ? 0 : .16,dashArray:result.error ? '6 5' : undefined};
     const layer = (points.length >= 3 ? L.polygon(points,options) : L.polyline(points,options)).addTo(plotLayer);
     layer.on('click',event => {
       if (mode !== 'browse') return;
@@ -443,6 +484,7 @@ function renderMap() {
     });
     layer.bindTooltip(escapeHtml(plot.name),{direction:'center',sticky:true});
   });
+  hill.drawPlan(state,mode,selectedPlot);
   const labels = [];
   if (state.layers.points) state.points.filter(point => (state.layers.between || point.kind !== 'between')
     && (!usage.has(point.id) || usage.get(point.id).some(plot => plot.visible)))
@@ -452,7 +494,7 @@ function renderMap() {
     const color = pinColor(point);
     const number = picked.indexOf(point.id) + 1;
     const isSelected = point.id === selectedPoint || number > 0;
-    const className = 'workspace-pin ' + point.kind + (isSelected ? ' selected' : '');
+    const className = 'workspace-pin ' + point.kind + (isHill() && ['M1','M2'].includes(point.id) ? ' house-pin' : '') + (isSelected ? ' selected' : '');
     const marker = L.marker(point,{
       icon:L.divIcon({className,html:number ? '<i class="pin-number">'+number+'</i>' : '<i class="pin-dot" style="--pin:'+color+'"></i>',iconSize:[24,24],iconAnchor:[12,12]}),
       title:point.name, alt:point.name, zIndexOffset:isSelected ? 1000 : 0
@@ -542,11 +584,12 @@ function render() {
   $('undo').disabled = !undo.length;
   $('redo').disabled = !redo.length;
   $('area-unit').value = state.unit;
+  hill.update(state,selectedPlot);
   $('bissa-factor').value = state.bissaSqft;
   $('basemap').value = state.layers.base ? state.basemap : 'none';
   document.querySelectorAll('[data-layer]').forEach(input => { input.checked = state.layers[input.dataset.layer]; });
   $('overlay-settings').hidden = !state.overlay;
-  $('use-reference').hidden = state.overlay?.data === sharedReference().data;
+  $('use-reference').hidden = isHill() || state.overlay?.data === sharedReference().data;
   $('overlay-status').textContent = !state.overlay ? 'Upload a PNG, JPEG, or WebP scan or use the supplied sheet.'
     : state.overlay.anchors.length ? 'Scan aligned from three landmarks.'
     : 'Turn on the layer to preview the sheet. Match three landmarks to place it over the map.';
@@ -641,8 +684,8 @@ function openPublishDraft() {
 $('save-draft').onclick = openPublishDraft;
 function describeChange(change) {
   const labels = currentLanguage() === 'hi'
-    ? {plots:'भूखंड',points:'बिंदु',units:'स्थानीय रूपांतरण',added:'जोड़ा',updated:'बदला',removed:'हटाया'}
-    : {plots:'Plot',points:'Point',units:'Local conversion',added:'added',updated:'updated',removed:'removed'};
+    ? {terrain:'ढलान और योजना',plots:'भूखंड',points:'बिंदु',units:'स्थानीय रूपांतरण',added:'जोड़ा',updated:'बदला',removed:'हटाया'}
+    : {terrain:'Terrain and layout',plots:'Plot',points:'Point',units:'Local conversion',added:'added',updated:'updated',removed:'removed'};
   return [labels[change.field],change.name,labels[change.change]].filter(Boolean).join(' ');
 }
 $('history-button').onclick = async () => {
@@ -817,6 +860,7 @@ function openPlot(plot, newPoints = []) {
 }
 
 function setMode(next) {
+  if (next !== 'browse') hill.closeScene();
   mode = next;
   drawing = [];
   picked = [];
@@ -1223,6 +1267,7 @@ function geoJson() {
       warning:result.error ?? null, vertices:plot.vertices
     }});
   }
+  if (isHill()) features.push(...hill.exportPlan(state));
   return {type:'FeatureCollection',features};
 }
 function csvPoints() {
@@ -1231,8 +1276,9 @@ function csvPoints() {
     if (/^[=+@-]/.test(text) && !/^-\d+(\.\d+)?$/.test(text)) text = "'"+text;
     return '"'+text.replace(/"/g,'""')+'"';
   };
-  return ['Point,Latitude,Longitude,Plot,Type,Source',...state.points.map(point=>[
-    point.name,coord(point.lat),coord(point.lng),point.group,point.kind,point.source
+  const observations = new Map(hillSurvey?.gps.map(([id,lat,lng])=>[id,[coord(lat),coord(lng)]]) ?? []);
+  return ['Point,Latitude,Longitude,Plot,Type,Source'+(isHill()?',Original latitude,Original longitude':''),...state.points.map(point=>[
+    point.name,coord(point.lat),coord(point.lng),point.group,point.kind,point.source,...(isHill() ? observations.get(point.id) ?? ['',''] : [])
   ].map(cell).join(','))].join('\r\n');
 }
 function validBissa(value) {
@@ -1254,6 +1300,8 @@ function isWorkspace(data) {
   if (ids.size !== data.points.length || plotIds.size !== data.plots.length) return false;
   if (!data.plots.every(p=>p && text(p.id) && text(p.name) && isColor(p.color) &&
     typeof p.visible === 'boolean' && Array.isArray(p.vertices) && p.vertices.every(id=>ids.has(id)))) return false;
+  if (isHill() !== (data.land === 'ramgarh')) return false;
+  if (isHill() && (!validTerrain(data.terrain) || !data.view || !Object.keys(seed.view).every(key=>typeof data.view[key]==='boolean'))) return false;
   const o = data.overlay;
   return o === null || Boolean(o && (o.data === sharedReference().data || validImageData(o.data)) && typeof o.visible === 'boolean' &&
     Number.isFinite(o.opacity) && o.opacity >= 10 && o.opacity <= 100 && Array.isArray(o.anchors) &&
@@ -1275,10 +1323,10 @@ $('data-button').onclick = () => {
     <p class="form-error" id="backup-error" hidden></p>`);
   if ($('retry-shared')) $('retry-shared').onclick = () => { closeDialog(); void flushShared(); };
   if ($('load-shared')) $('load-shared').onclick = () => confirmDelete('Load shared workspace?','Your current draft will be available as a backup in Data.',()=>void refreshShared(true),'Load latest shared version');
-  if ($('download-previous')) $('download-previous').onclick = () => download('narayanpur-local-backup.json','application/json',JSON.stringify({version:1,workspace:sync.previous},null,2));
-  $('download-backup').onclick = () => download('narayanpur-land-map.json','application/json',JSON.stringify({version:1,workspace:state},null,2));
-  $('download-geo').onclick = () => download('narayanpur-plots.geojson','application/geo+json',JSON.stringify(geoJson(),null,2));
-  $('download-points').onclick = () => download('narayanpur-points.csv','text/csv;charset=utf-8',csvPoints());
+  if ($('download-previous')) $('download-previous').onclick = () => download('Y-Lands-'+property+'-local-backup.json','application/json',JSON.stringify({version:1,workspace:sync.previous},null,2));
+  $('download-backup').onclick = () => download('Y-Lands-'+property+'-land-map.json','application/json',JSON.stringify({version:1,workspace:state,...(isHill()?{survey:hillSurvey}:{})},null,2));
+  $('download-geo').onclick = () => download('Y-Lands-'+property+'-plots.geojson','application/geo+json',JSON.stringify(geoJson(),null,2));
+  $('download-points').onclick = () => download('Y-Lands-'+property+'-points.csv','text/csv;charset=utf-8',csvPoints());
   $('import-backup').onclick = () => $('backup-file').click();
   $('backup-file').onchange = async event => {
     const file = event.target.files[0];
@@ -1290,7 +1338,7 @@ $('data-button').onclick = () => {
       backup = JSON.parse(await file.text());
       if (backup.version !== 1 || !isWorkspace(backup.workspace)) throw new Error('Unsupported backup.');
     } catch {
-      $('backup-error').textContent = 'Choose a valid Narayanpur project backup (.json).';
+      $('backup-error').textContent = 'Choose a valid Y-Lands project backup (.json).';
       $('backup-error').hidden = false;
       return;
     }
@@ -1306,15 +1354,78 @@ $('data-button').onclick = () => {
   };
 };
 
-renderEditors();
-setMode('browse');
-render();
-if (sync.pending) {
-  if (sync.pending.editor || sync.editor) void flushShared();
-  else openPublishDraft();
+const hill = setupHillside({
+  map, L, survey:hillSurvey, getState:()=>state, commit, showDialog, closeDialog, notify,
+  browse:()=>setMode('browse'), fit:()=>fit(state.points,22.5)
+});
+function displayLand() {
+  document.body.classList.toggle('hillside',isHill());
+  $('property').value = property;
+  $('point-search').value = '';
+  $('point-filter').value = '';
+  $('survey-note').hidden = isHill();
+  $('local-bissa').hidden = isHill();
+  document.querySelector('.overlay-section').hidden = isHill();
+  $('area-unit').innerHTML = Object.entries(units).filter(([key])=>key!=='nali' || isHill())
+    .map(([key,[,label]])=>'<option value="'+key+'">'+label+'</option>').join('');
+  selectedPlot = firstPlot();
+  selectedPoint = null;
+  undo.length=0;
+  redo.length=0;
+  switchTab('plots');
+  $('panel-plots').scrollTop=0;
+  renderEditors();
+  plotIndex.clear();
+  pointIndex.clear();
+  mode='browse';
+  drawing=[]; picked=[]; movingId=null; finishedDistance=null;
+  map.closePopup();
+  map.stop();
+  map.setView(state.points[0] ?? [0,0],isHill()?20:17,{animate:false});
+  render();
+  setMode('browse');
+  if (sync.pending) {
+    if (sync.pending.editor || sync.editor) void flushShared();
+    else openPublishDraft();
+  }
+  const openingPlot=plotIndex.get(selectedPlot);
+  fit(isHill() ? state.points : openingPlot ? getVertices(openingPlot) : state.points,isHill()?22.5:18.5);
+  updateCoordinates(map.getCenter());
 }
+$('property').onchange = async () => {
+  const next = $('property').value;
+  if (next === property) return;
+  if (saving || changingLand) {
+    $('property').value=property;
+    notify(currentLanguage()==='hi'?'पहले बदलाव सहेजे जा रहे हैं।':'Finishing your save. Try again in a moment.');
+    return;
+  }
+  if (sync.pending && !database) {
+    $('property').value=property;
+    openPublishDraft();
+    return;
+  }
+  hill.closeScene();
+  latestRequest++;
+  changingLand=true;
+  $('property').disabled=true;
+  document.querySelector('.workspace').inert=true;
+  document.querySelector('.header-actions').inert=true;
+  setStatus('Opening workspace');
+  await saveLocal();
+  database?.close();
+  property=next;
+  try { localStorage.setItem('y-lands-property',property); } catch {}
+  seed=startingWorkspace();
+  state=seed;
+  await loadLand();
+  changingLand=false;
+  document.querySelector('.workspace').inert=false;
+  document.querySelector('.header-actions').inert=false;
+  $('property').disabled=false;
+  displayLand();
+};
+displayLand();
+if (openRelief && isHill()) $('plan-3d').click();
 window.addEventListener('online',()=>{ if(sync.pending) void flushShared(); else void refreshShared(); });
 document.addEventListener('visibilitychange',()=>{ if (!document.hidden) void refreshShared(); });
-const openingPlot = plotIndex.get(selectedPlot);
-fit(openingPlot ? getVertices(openingPlot) : state.points,18.5);
-updateCoordinates(map.getCenter());

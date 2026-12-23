@@ -1,0 +1,335 @@
+import {currentLanguage} from './i18n.js';
+import {distance,coord,measurePolygon} from './geometry.js';
+import {hillGeometry,terraceLevels,validTerrain,walkProfile} from './land.js';
+import {terrainViewer} from './terrain.js';
+
+const el = id => document.getElementById(id);
+const tr = (en,hi) => currentLanguage()==='hi' ? hi : en;
+const meters = n => n.toFixed(1)+' m';
+const field = (key,label,value,min,max,step='any') =>
+  '<label class="field">'+label+'<input type="number" inputmode="decimal" name="'+key+
+  '" value="'+value+'" min="'+min+'" max="'+max+'" step="'+step+'" required></label>';
+
+export function setupHillside({map,L,survey,getState,commit,showDialog,closeDialog,notify,browse,fit}) {
+  const plan = L.layerGroup().addTo(map);
+  const raw = survey?.gps.map(([id,lat,lng,code])=>({id,lat,lng,code})) ?? [];
+  const ui = el('hill-summary');
+  const viewer = terrainViewer(el('hill-canvas'),tr);
+  const readings = survey ? [...survey.edges.slice(1,6),...survey.edges.slice(7)] : [];
+  const edgeValue = i => {
+    const level=i===0||i===6;
+    const tape=getState().terrain.readings;
+    return (level?'↔ ':i<6?'↘ ':'↗ ')+meters(level?survey.edges[i]:tape[i<6?i-1:i-2]);
+  };
+  let hill = null;
+  let scene = false;
+  const reason = () => tr('The 3D model needs a closed P1–P14 boundary in the original order. Check the plot and points.',
+    '3D के लिए P1 से P14 तक मूल क्रम में बंद सीमा चाहिए। भूखंड और बिंदु जाँचें।');
+
+  function setScene(on) {
+    if (on && !hill) { notify(reason()); return; }
+    if (on) browse();
+    scene = on;
+    document.querySelector('.map-area').classList.toggle('viewing-3d',on);
+    el('hill-scene').hidden = !on;
+    el('plan-2d').setAttribute('aria-pressed',String(!on));
+    el('plan-3d').setAttribute('aria-pressed',String(on));
+    if (on) viewer.show(hill,getState());
+    else viewer.hide();
+  }
+  el('plan-2d').onclick=()=>setScene(false);
+  el('plan-3d').onclick=()=>setScene(true);
+  el('scene-config').onclick=editModel;
+  for (const input of document.querySelectorAll('[data-hill]')) {
+    input.onchange=()=>{
+      const state=getState();
+      commit({...state,view:{...state.view,[input.dataset.hill]:input.checked}});
+    };
+  }
+  function update(state) {
+    const active=state.land==='ramgarh';
+    ui.hidden=el('hill-views').hidden=el('hill-layers').hidden=!active;
+    hill=null;
+    if (!active) {
+      if(scene) setScene(false);
+      el('hill-key').hidden=true;
+      return;
+    }
+    const boundary=state.plots.find(p=>p.id==='hill');
+    const lookup=new Map(state.points.map(p=>[p.id,p]));
+    const shape=boundary?.vertices.map(id=>lookup.get(id));
+    const measurement=shape && measurePolygon(shape);
+    if (measurement?.area) hill=hillGeometry(state);
+    if (!hill && scene) setScene(false);
+    if (scene) viewer.show(hill,state);
+    for (const input of document.querySelectorAll('[data-hill]')) input.checked=state.view[input.dataset.hill];
+    const model=state.terrain;
+    const [down,up]=walkProfile(model.readings);
+    const m1=hill?.walls.find(w=>w.m1);
+    const assumed=tr('Assumed drop','अनुमानित गिरावट');
+    document.querySelector('.model-flag span').textContent=assumed+' · '+meters(model.drop);
+    const area=survey.purchasedNali * model.naliSqft * .09290304;
+    const house=hill?.house;
+    const summary=house?.width ? meters(house.width)+' × '+meters(house.length) : tr('Check M2 and M1','M2 और M1 जाँचें');
+    ui.innerHTML = '<div class="hill-stats"><div><span>'+tr('Purchased','खरीदी गई ज़मीन')+'</span><strong>'+survey.purchasedNali+' '+tr('nali','नाली')+'</strong><small>≈ '+area.toFixed(1)+' m²</small></div>'+
+      '<div><span>'+assumed+'</span><strong>'+meters(model.drop)+'</strong><small>'+tr('Height unmeasured','ऊँचाई नहीं मापी गई')+'</small></div></div>'+
+      '<div class="hill-actions"><button id="measurements">'+tr('Compare pins','माप मिलाएँ')+'</button><button id="edit-model">'+tr('Slope & house','ढलान और घर')+'</button></div>'+
+      '<p class="hill-note">'+(hill ? tr('Both 14 m ends are level. The other readings are slope distances. ','14 मीटर के दोनों सिरे समतल हैं। बाकी माप ढलान पर हैं। ')+
+        (m1?tr('The step through M1 spans the plot. Terrace positions and lengths are provisional.','M1 की मेड़ दोनों किनारों तक जाती है। मेड़ों की जगह और लंबाई अनुमानित हैं।'):tr('Check the position of M1.','M1 की जगह जाँचें।'))+
+        (hill.residual>.025?tr(' Check the 3D distances against the tape.',' 3D दूरियाँ माप से मिलाएँ।'):'') : reason())+'</p>'+
+      '<div class="proposal"><div><span>'+tr('Slope distances','ढलान की लंबाई')+'</span><b>'+meters(down.total)+' / '+meters(up.total)+'</b></div>'+
+      '<div><span>'+tr('Proposed house','प्रस्तावित घर')+'</span><b>'+summary+'</b></div></div>';
+    el('measurements').onclick=compare;
+    el('edit-model').onclick=editModel;
+    el('hill-key').hidden=false;
+    const keys=[];
+    if (state.view.house) keys.push('<i class="house"></i>'+tr('House','घर'));
+    if (state.view.garden) keys.push('<i class="tree"></i>'+tr('Garden','बगीचा'));
+    if (state.view.steps) {
+      if(m1) keys.push('<i class="m1"></i>M1');
+      keys.push('<i class="wall"></i>'+tr('Terraces','मेड़ें'));
+    }
+    if (state.view.gps) keys.push('<i class="raw"></i>GPS');
+    el('hill-key').innerHTML=keys.map(k=>'<span>'+k+'</span>').join('');
+    el('hill-key').hidden=!keys.length;
+  }
+
+  function drawPlan(state,mode,selectedPlot) {
+    plan.clearLayers();
+    if (state.land!=='ramgarh') return;
+    const options={interactive:false};
+    const view=state.view;
+    const plot=state.plots.find(p=>p.id==='hill');
+    const browsing=mode==='browse';
+    if (hill && plot.visible && state.layers.plots) {
+      const latLngs=points=>points.map(hill.unproject);
+      const {house,walls,outline}=hill;
+      if (view.garden && house.garden.length) {
+        L.polygon(latLngs(house.garden),{...options,color:'#649538',weight:1.8,fillColor:'#bed86b',fillOpacity:.66}).addTo(plan);
+        for (const p of house.trees) {
+          L.circle(hill.unproject(p),{...options,radius:.69,color:'#f6ffe6',weight:2,fillColor:'#34743c',fillOpacity:1}).addTo(plan);
+        }
+      }
+      if (view.house && house.footprint.length) {
+        const building=latLngs(house.footprint);
+        const pad=L.polygon(building,{...options,color:'#ac5227',weight:2,fillColor:'#eaa377',fillOpacity:.76}).addTo(plan);
+        if (state.layers.labels && browsing && map.getZoom()>=20) {
+          pad.bindTooltip(tr('House','घर'),{permanent:true,direction:'center',className:'house-label'});
+        }
+      }
+      if (view.steps) {
+        for (const w of walls.slice(1,-1)) {
+          const line=latLngs([w.start,w.finish]);
+          L.polyline(line,{...options,color:'#fffcf3',weight:5.6,opacity:.96}).addTo(plan);
+          const color=w.m1?'#00516b':'#846234';
+          L.polyline(line,{...options,color,weight:w.m1?3:2.5,dashArray:w.m1?null:'6 3'}).addTo(plan);
+          if (w.from>0 || w.to<1) {
+            for (const point of [w.from>0?w.start:null,w.to<1?w.finish:null].filter(Boolean)) {
+              L.circleMarker(hill.unproject(point),{...options,radius:3.5,color:'#fff',weight:1.5,fillColor:color,fillOpacity:1}).addTo(plan);
+            }
+          }
+        }
+      }
+      if (view.lengths && state.layers.labels && browsing && map.getZoom()>=20) {
+        const center=hill.centre(.5);
+        const centerPx=map.latLngToLayerPoint(hill.unproject(center));
+        outline.forEach((p,i)=>{
+          const next=outline[(i+1)%14];
+          const mid=hill.unproject({x:(p.x+next.x)/2,y:(p.y+next.y)/2});
+          const at=map.latLngToLayerPoint(mid);
+          const side=i===0||i===6 ? [0,i===0?-22:22] : [at.x<centerPx.x?-51:51,0];
+          if (i>0 && i<6) side[0]=-50;
+          if (i>6) side[0]=50;
+          const a=map.latLngToLayerPoint(hill.unproject(p)), b=map.latLngToLayerPoint(hill.unproject(next));
+          if (a.distanceTo(b)<24) return;
+          L.marker(mid,{...options,keyboard:false,icon:L.divIcon({className:'edge-value',
+            html:edgeValue(i),iconSize:[62,21],iconAnchor:[31-side[0],10-side[1]]})}).addTo(plan);
+        });
+      }
+    }
+    if (view.house && hill?.house.markers.length===2) {
+      L.polyline(hill.house.markers.map(hill.unproject),{...options,color:'#ad451d',weight:2.5,dashArray:'5 6'}).addTo(plan);
+    }
+    if (!view.gps) return;
+    L.polyline([...raw.slice(0,14),raw[0]],{...options,color:'#883fa6',weight:2.2,dashArray:'4 6'}).addTo(plan);
+    for (const p of raw) {
+      const dot=L.circleMarker(p,{radius:5,color:'#822590',fillColor:'#fff',weight:2,fillOpacity:1,interactive:browsing}).addTo(plan);
+      const label='GPS '+p.id+' · '+coord(p.lat)+', '+coord(p.lng);
+      dot.bindTooltip(label,{direction:'top'});
+      if (browsing) dot.bindPopup(label);
+    }
+  }
+
+  function compare() {
+    const state=getState();
+    const positions=new Map(state.points.map(p=>[p.id,p]));
+    const rows=raw.map((p,i)=>{
+      const next=raw[(i+1)%14], a=positions.get(p.id), b=positions.get(next.id);
+      const segment=i<14 ? p.id+'–'+next.id : p.id;
+      const values=i<14
+        ? '<td>'+edgeValue(i)+'</td><td>'+distance(p,next).toFixed(1)+'</td><td>'+(a && b ? distance(a,b).toFixed(1) : '–')+'</td><td>'+(hill?hill.chords[i].toFixed(1):'–')+'</td>'
+        : '<td colspan="4">'+(i===14?tr('Full-width step · House end','पूरी मेड़ · घर का अंत'):tr('House start','घर की शुरुआत'))+'</td>';
+      return '<tr><th>'+segment+'</th>'+values+'</tr>';
+    }).join('');
+    const coords=raw.map(p=>{
+      const actual=positions.get(p.id);
+      return '<tr><th><a target="_blank" rel="noopener" href="https://maps.app.goo.gl/'+p.code+'?g_st=aw">'+p.id+'</a></th>'+
+        '<td>'+coord(p.lat)+'<br>'+coord(p.lng)+'</td><td>'+(actual ? coord(actual.lat)+'<br>'+coord(actual.lng) : '–')+'</td>'+
+        '<td>'+(actual ? distance(p,actual).toFixed(1) : '–')+'</td></tr>';
+    }).join('');
+    showDialog(tr('Field walk and GPS','मैदानी माप और GPS'),
+      '<p class="dialog-note">'+tr('The original GPS lines cross at the top. The rectangular draft places P1 on the P14 side. ↔ marks a level width. ↘ and ↗ are direct tape distances between successive pins. GPS and plan show horizontal distances. 3D shows the distance between model pins. All values are in metres.','मूल GPS रेखाएँ ऊपर कटती हैं। आयताकार नक्शे में P1 को P14 की ओर रखा है। ↔ समतल चौड़ाई है। ↘ और ↗ दो बिंदुओं के बीच सीधा माप हैं। GPS और नक्शे की दूरियाँ क्षैतिज हैं। 3D में मॉडल की सीधी दूरी है। सभी माप मीटर में हैं।')+'</p>'+
+      '<button class="standard-button" id="gps-toggle">'+(state.view.gps ? tr('Hide original GPS','मूल GPS छिपाएँ') : tr('Show original GPS','मूल GPS दिखाएँ'))+'</button>'+
+      '<table class="walk-table"><thead><tr><th>'+tr('Edge','भुजा')+'</th><th>'+tr('Field','माप')+'</th><th>GPS</th><th>'+tr('Plan','नक्शा')+'</th><th>3D</th></tr></thead><tbody>'+rows+'</tbody></table>'+
+      '<p class="dialog-note">'+tr('Distances in metres. M2 to M1 measures ','दूरियाँ मीटर में हैं। मूल GPS में M2 से M1 ')+meters(distance(raw[14],raw[15]))+
+      tr(' between the original pins.',' है।')+'</p><h3>'+tr('Coordinates and shift','निर्देशांक और अंतर')+'</h3>'+
+      '<table class="walk-table"><thead><tr><th>ID</th><th>GPS</th><th>'+tr('Plan','नक्शा')+'</th><th>Δ m</th></tr></thead><tbody>'+coords+'</tbody></table>');
+    el('gps-toggle').onclick=()=>{
+      closeDialog();setScene(false);browse();
+      commit({...state,view:{...state.view,gps:!state.view.gps}});
+      if (!state.view.gps) map.fitBounds(L.latLngBounds([...state.points,...raw]),{padding:[75,85],maxZoom:22});
+      else fit();
+    };
+  }
+
+  function editModel() {
+    const state=getState();
+    const m=state.terrain;
+    if (!hill) {notify(reason());return;}
+    const levels=terraceLevels(m,[hill.left,hill.right],hill.anchor);
+    const house=hill?.house;
+    showDialog(tr('Slope and house','ढलान और घर'),`
+    <form id="model-form">
+      <p class="dialog-note">${tr('P1–P2 and P7–P8 are level at different heights. The draft uses a trial drop of 12 m. The tape lengths alone cannot tell us the height difference. Changing the drop keeps the plan fixed. Compare pins checks the resulting 3D lengths.','P1–P2 और P7–P8 अलग ऊँचाइयों पर समतल हैं। यहाँ 12 मीटर अनुमानित गिरावट है। ढलान के माप से अकेले ऊँचाई तय नहीं होती। गिरावट बदलने पर नक्शा स्थिर रहता है। 3D दूरियाँ माप से मिला सकते हैं।')}</p>
+      <div class="field-grid">
+        ${field('drop',tr('Trial drop (m)','अनुमानित गिरावट (मी.)'),m.drop,0,60)}
+        ${field('terraces',tr('Terraces','सीढ़ीदार खेत'),m.terraces,2,16,1)}
+        ${field('skew',tr('Diagonal offset (%)','तिरछापन (%)'),+(m.skew*100).toFixed(3),-24,24)}
+        ${field('naliSqft',tr('ft² per nali','वर्ग फ़ुट प्रति नाली'),m.naliSqft,1,100000)}
+      </div>
+      <details>
+        <summary>${tr('Slope distances (m)','ढलान की दूरियाँ (मी.)')}</summary>
+        <div class="field-grid">${m.readings.map((d,i)=>{
+          const a=i<5?i+2:i+3;
+          return field('reading'+i,'P'+a+'–P'+(a%14+1)+(i<5?' ↘':' ↗'),d,.01,100);
+        }).join('')}</div>
+      </details>
+      <details id="custom-steps"><summary>${tr('Set individual terrace edges','हर मेड़ अलग से तय करें')}</summary>
+        <p class="dialog-note">${tr('P2 and P1 give the positions down each side. Start and end mark how far across each step runs, from the P2 side (0%) to the P1 side (100%). M1 stays full width.','P2 और P1 से नीचे की ओर दोनों तरफ की जगह डालें। मेड़ की शुरुआत और अंत चौड़ाई पर हैं। P2 की तरफ 0% और P1 की तरफ 100% है। M1 की मेड़ पूरी चौड़ाई पर है।')}</p>
+        <label class="toggle-row"><span>${tr('Use custom edges','अपनी मेड़ें लगाएँ')}</span><input type="checkbox" id="custom-walls" ${m.levels.length?'checked':''}></label>
+        <div class="wall-grid" id="wall-inputs"></div>
+      </details>
+      <h3>${tr('House and side garden','घर और बगीचा')}</h3>
+      <p class="dialog-note">${tr('M2 marks the start and M1 the end. The proposed footprint uses their downhill positions and is centred inside the plot. The garden runs along the P14 side.','M2 शुरुआत और M1 अंत है। ढलान पर इनकी स्थिति से घर की लंबाई ली है। प्रस्तावित घर भूखंड के बीच में और बगीचा P14 की ओर है।')}
+      ${house?.startOutside ? tr('M2 is uphill of the draft, so the setback starts at the upper boundary.','M2 अनुमानित सीमा के ऊपर है, इसलिए खाली दूरी ऊपरी सीमा से गिनी गई है।') : ''}</p>
+      <div class="field-grid">
+        ${field('width',tr('House width (m)','घर की चौड़ाई (मी.)'),m.width,1,15)}
+        ${field('inset',tr('Start setback (m)','शुरुआती खाली दूरी (मी.)'),m.inset,0,12)}
+        ${field('garden',tr('Garden width (m)','बगीचे की चौड़ाई (मी.)'),m.garden,0,6)}
+        ${field('trees',tr('Small trees','छोटे पेड़'),m.trees,0,12,1)}
+      </div>
+      <p id="layout-preview" class="dialog-note"></p>
+      <p class="form-error" id="model-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button class="text-button" type="button" id="model-reset">${tr('Use defaults','डिफ़ॉल्ट मान')}</button>
+        <button type="submit" class="standard-button primary">${tr('Save layout','योजना सहेजें')}</button>
+      </div>
+    </form>`);
+    const form=el('model-form');
+    const read=k=>form.elements.namedItem(k).valueAsNumber;
+    const controls=el('wall-inputs');
+    const custom=el('custom-walls');
+    let edgeRows;
+    function renderEdges(rows) {
+      edgeRows=rows;
+      controls.innerHTML=rows.map((w,i)=>
+        '<div class="terrace-row"><b>'+(w.m1?'M1 · '+tr('Full width','पूरी चौड़ाई'):tr('Edge ','मेड़ ')+(i+1))+'</b><div>'+
+        field('l'+i,'P2 %',+(w.left*100).toFixed(4),.1,99.9)+
+        field('r'+i,'P1 %',+(w.right*100).toFixed(4),.1,99.9)+
+        field('z'+i,tr('Drop (m)','गिरावट (मी.)'),+w.drop.toFixed(4),0,60)+
+        field('u'+i,tr('Start %','शुरू %'),+((w.from??0)*100).toFixed(2),0,99)+
+        field('v'+i,tr('End %','अंत %'),+((w.to??1)*100).toFixed(2),1,100)+'</div></div>').join('');
+      controls.querySelectorAll('input').forEach(input=>{
+        input.disabled=!custom.checked;
+        input.readOnly=Boolean(rows[+input.name.slice(1)]?.m1 && !input.name.startsWith('z'));
+      });
+    }
+    function readModel() {
+      const model={};
+      for (const key of ['drop','terraces','skew','width','inset','garden','trees','naliSqft']) model[key]=read(key);
+      model.readings=readings.map((_,i)=>read('reading'+i));
+      model.skew/=100;
+      model.levels=[];
+      if (custom.checked && Number.isInteger(model.terraces) && model.terraces>=2 && model.terraces<=16 && edgeRows.length===model.terraces-1) {
+        for(let i=0;i<model.terraces-1;i++) model.levels.push({left:read('l'+i)/100,right:read('r'+i)/100,drop:read('z'+i),from:read('u'+i)/100,to:read('v'+i)/100,m1:Boolean(edgeRows[i].m1)});
+      }
+      return model;
+    }
+    function preview() {
+      const model=readModel();
+      const layout=validTerrain(model) && hillGeometry({...state,terrain:model});
+      const proposal=layout?.house;
+      el('layout-preview').textContent=proposal?.width ?
+        tr('Fitted house','नक्शे में घर')+' · '+meters(proposal.width)+' × '+meters(proposal.length)+' · '+
+          (proposal.width*proposal.length).toFixed(1)+' m² · '+proposal.trees.length+' '+tr('trees','पेड़') : '';
+      if (layout && layout.residual>.025) el('layout-preview').textContent+=tr(' · Largest tape difference ',' · माप से सबसे बड़ा अंतर ')+meters(layout.residual);
+      return layout;
+    }
+    renderEdges(levels);
+    el('custom-steps').open=custom.checked;
+    form.oninput=event=>{
+      const key=event.target.name;
+      if (key==='terraces' || (!custom.checked && (['drop','skew'].includes(key) || key?.startsWith('reading')))) {
+        if (key==='terraces') custom.checked=false;
+        const next=readModel();
+        if (validTerrain(next)) renderEdges(terraceLevels(next,[hill.left,hill.right],hill.anchor));
+      }
+      if (event.target===custom) controls.querySelectorAll('input').forEach(input=>input.disabled=!custom.checked);
+      el('model-error').textContent='';
+      preview();
+    };
+    el('model-reset').onclick=()=>{
+      const defaults=survey.assumptions;
+      for(const key of Object.keys(defaults)) {
+        if (key!=='levels') form.elements.namedItem(key).value=key==='skew'?defaults[key]*100:defaults[key];
+      }
+      custom.checked=false;
+      readings.forEach((r,i)=>{form.elements.namedItem('reading'+i).value=r;});
+      renderEdges(terraceLevels({...defaults,readings},[hill.left,hill.right],hill.anchor));
+      preview();
+    };
+    form.onsubmit=event=>{
+      event.preventDefault();
+      const terrain=readModel();
+      if (!validTerrain(terrain) || !preview()) {
+        el('model-error').textContent=tr('Check the plot and keep percentages and drops in downhill order.','सीमा जाँचें। प्रतिशत और गिरावट नीचे जाते हुए बढ़ते क्रम में रखें।');
+        return;
+      }
+      closeDialog();
+      commit({...state,terrain});
+    };
+    preview();
+  }
+
+  function exportPlan(state) {
+    const features=raw.map(p=>({type:'Feature',properties:{name:p.id,source:'original GPS'},geometry:{type:'Point',coordinates:[p.lng,p.lat]}}));
+    features.push({type:'Feature',properties:{name:'Original field walk',level_widths_m:[survey.edges[0],survey.edges[6]],field_distances_m:survey.edges,measurement:'level at P1–P2 and P7–P8, slope chords otherwise',perimeter_order:raw.slice(0,14).map(p=>p.id),purchased_nali:survey.purchasedNali},
+      geometry:{type:'LineString',coordinates:[...raw.slice(0,14),raw[0]].map(p=>[p.lng,p.lat])}});
+    if (!hill) return features;
+    features.push({type:'Feature',properties:{name:'Provisional elevations',datum:'P1 and P2 = 0 m',assumed_drop_m:state.terrain.drop,model_chords_m:hill.chords,side_readings_m:state.terrain.readings},
+      geometry:{type:'LineString',coordinates:[...hill.outline,hill.outline[0]].map(p=>{
+        const q=hill.unproject(p);return [q.lng,q.lat,hill.height(p)];
+      })}});
+    const ll=p=>{const q=hill.unproject(p);return [q.lng,q.lat];};
+    for (const [name,points] of [['House',hill.house.footprint],['Garden',hill.house.garden]]) {
+      if (points.length) features.push({type:'Feature',properties:{name,proposal:true},geometry:{type:'Polygon',coordinates:[[...points,points[0]].map(ll)]}});
+    }
+    for(const point of hill.house.trees) features.push({type:'Feature',properties:{name:'Tree',proposal:true},geometry:{type:'Point',coordinates:ll(point)}});
+    for(const wall of hill.walls.slice(1,-1)) features.push({type:'Feature',properties:{name:wall.m1?'M1 · full width':'Terrace',provisional:true,assumed_drop_m:wall.drop,across_start:wall.from,across_end:wall.to},geometry:{type:'LineString',coordinates:[ll(wall.start),ll(wall.finish)]}});
+    return features;
+  }
+  window.addEventListener('lands-language',()=>{
+    if(getState().land==='ramgarh') { update(getState()); drawPlan(getState(),'browse'); }
+  });
+  return {update,drawPlan,closeScene:()=>setScene(false),exportPlan};
+}

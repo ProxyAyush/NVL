@@ -1,6 +1,7 @@
 import {defaultBissaSqft} from './geometry.js';
 
 let sourceRows = [];
+export let hillSurvey;
 let protectedScan = '/chakbandi-reference.webp';
 const sheetPath = '/chakbandi-reference.webp';
 const surveyRevision = 8;
@@ -10,8 +11,9 @@ const plotPVertices = ['P3','P4','P5','P2'];
 const hColor = '#087781';
 const h12Estimates = new Set(['H12 Maps inside','H12 Maps outside','H12 Compass inside','H12 Compass outside']);
 
-export function loadSurvey(rows, scan = sheetPath) {
+export function loadSurvey(rows, scan = sheetPath, hill) {
   sourceRows = rows;
+  hillSurvey = hill;
   protectedScan = scan;
 }
 

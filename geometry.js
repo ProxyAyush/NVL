@@ -50,11 +50,11 @@ export const defaultBissaSqft = 1361.25;
 export const units = {
   m2:[1,'m²',1], ft2:[squareFoot,'ft²',1], acre:[4046.8564224,'acres',3],
   ha:[10000,'ha',3], bissa:[squareFoot,'bissa',2], bigha:[20*squareFoot,'bigha',3],
-  yd2:[9*squareFoot,'yd²',1]
+  yd2:[9*squareFoot,'yd²',1], nali:[squareFoot,'nali',3]
 };
-export function areaValue(value, unit, bissaSqft = defaultBissaSqft) {
+export function areaValue(value, unit, bissaSqft = defaultBissaSqft, naliSqft = 2160) {
   const [baseDivisor, label, digits] = units[unit];
-  const divisor = unit === 'bissa' || unit === 'bigha' ? baseDivisor * bissaSqft : baseDivisor;
+  const divisor = unit === 'nali' ? naliSqft*squareFoot : unit === 'bissa' || unit === 'bigha' ? baseDivisor * bissaSqft : baseDivisor;
   return [new Intl.NumberFormat('en-IN',{maximumFractionDigits:digits,minimumFractionDigits:digits}).format(value / divisor), label];
 }
 export function lengthValue(value) {

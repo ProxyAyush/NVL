@@ -8,7 +8,14 @@ const hindi = {
   'Place point on map':'नक्शे पर बिंदु रखें','Enter coordinates':'निर्देशांक डालें',
   'Long-press the map to add a point.':'बिंदु जोड़ने के लिए नक्शे पर थोड़ी देर दबाएँ।',
 
-  'Narayanpur Gaon Lands':'नारायणपुर गाँव की ज़मीन','Land mapping workspace':'ज़मीन का नक्शा',
+  'Property':'संपत्ति','Ramgarh':'रामगढ़','Narayanpur':'नारायणपुर','nali':'नाली',
+  'Ramgarh · Plan estimate':'रामगढ़ · अनुमानित नक्शा','Interactive 3D terrain':'ढलान का 3D नक्शा',
+  'Illustrative terrain':'अनुमानित ढलान','Edit slope':'ढलान बदलें','Side view':'बगल से देखें','Orbit view':'तिरछा दृश्य',
+  'Hillside plan':'पहाड़ी भूखंड','Original GPS trace':'मूल GPS रेखा','Field distances':'मैदानी माप',
+  'Terrace edges':'सीढ़ीदार मेड़ें','House proposal':'प्रस्तावित घर','Garden and trees':'बगीचा और पेड़',
+  'Reset view':'दृश्य रीसेट करें','House':'घर','Garden':'बगीचा','Terraces':'सीढ़ीदार खेत',
+  'Fitted boundary':'अनुमानित सीमा','GPS trace':'GPS रेखा','M2 to M1':'M2 से M1',
+  'Y-Lands':'Y-Lands','Land mapping workspace':'ज़मीन का नक्शा',
   'Opening workspace':'नक्शा खुल रहा है','Switch language':'भाषा बदलें','Land data':'ज़मीन का डेटा',
   'Undo':'पूर्ववत','Redo':'फिर से करें','Data':'डेटा','Lock map':'नक्शा लॉक करें','Workspace panels':'नक्शे के पैनल',
   'Plots':'भूखंड','Points':'बिंदु','Layers':'परतें','Editor':'संपादक','Editor name':'संपादक का नाम','History':'बदलावों का इतिहास',
@@ -75,7 +82,7 @@ const hindi = {
   'Undo can restore the scan and its alignment.':'पूर्ववत करके स्कैन और उसका मिलान वापस ला सकते हैं।','Project data':'परियोजना डेटा',
   'Download project backup':'परियोजना का बैकअप डाउनलोड करें','Restore project backup':'परियोजना का बैकअप वापस लाएँ',
   'Export GeoJSON':'GeoJSON निर्यात करें','Export points CSV':'बिंदुओं की CSV निर्यात करें',
-  'Choose a valid Narayanpur project backup (.json).':'नारायणपुर परियोजना की मान्य .json बैकअप फ़ाइल चुनें।','Restore backup':'बैकअप वापस लाएँ','Project backup restored':'परियोजना का बैकअप वापस आ गया',
+  'Choose a valid Y-Lands project backup (.json).':'Y-Lands परियोजना की मान्य .json बैकअप फ़ाइल चुनें।','Restore backup':'बैकअप वापस लाएँ','Project backup restored':'परियोजना का बैकअप वापस आ गया',
   'At least three points are needed.':'कम से कम तीन बिंदु चाहिए।','Two consecutive corners overlap.':'दो लगातार कोने एक ही स्थान पर हैं।',
   'Boundary edges cross or touch. Review point order.':'सीमा की रेखाएँ कटती या छूती हैं। बिंदुओं का क्रम जाँचें।',
   'The points do not enclose a measurable area.':'बिंदुओं से मापने योग्य क्षेत्र नहीं बनता।',
@@ -114,7 +121,7 @@ export function t(value) {
   if (language !== 'hi') return value;
   if (Object.hasOwn(hindi,value)) return hindi[value];
   for (const [pattern,replace] of patterns) if (pattern.test(value)) return value.replace(pattern,replace);
-  return value.replace(/\bperimeter\b|\bboundary points\b|\bsegments?\b|(?<=\d) (?:m²|ft²|yd²|acres|ha|bissa|bigha)(?=\s|$)/g,
+  return value.replace(/\bperimeter\b|\bboundary points\b|\bsegments?\b|(?<=\d) (?:m²|ft²|yd²|acres|ha|bissa|bigha|nali)(?=\s|$)/g,
     part=>({'perimeter':'परिमाप','boundary points':'सीमा बिंदु','segment':'खंड','segments':'खंड'}[part] ?? ' '+hindi[part.trim()]));
 }
 function apply(node,key,read,write) {
@@ -155,6 +162,7 @@ export function startLanguage() {
     language = language==='hi' ? 'en' : 'hi';
     try { localStorage.setItem('narayanpur-language',language); } catch {}
     paint();
+    window.dispatchEvent(new Event('lands-language'));
   }));
   paint();
   new MutationObserver(events=>{
