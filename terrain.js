@@ -131,11 +131,16 @@ function makeScene(hill,state) {
       pins.push({point,p:vertex(p,hill.height(p)),isM:point.id.startsWith('M')});
     }
   }
+  const lasers=hill.lasers??[];
+  const test=lasers.find(r=>r.id==='T1');
+  if(test) pins.unshift({point:{id:'T1',...hill.unproject(test.end)},p:test.end,isM:false});
+  // Keep endpoint labels visible even when neighbouring terrace pins are close.
+  pins.sort((a,b)=>['T1','P2','P7'].includes(b.point.id)-['T1','P2','P7'].includes(a.point.id));
   const corners=walls.flatMap(w=>[vertex(w.a,-w.drop),vertex(w.b,-w.drop)]);
   const extent=[...corners,...corners.map(bottom)];
   for (const pin of pins) if (!pin.isM || hill.walls.some(w=>Math.hypot(w.a.x-pin.p.x,w.a.y-pin.p.y)<30)) extent.push(pin.p);
   const from=hill.centre(0),to=hill.centre(1);
-  return {triangles,lines,pins,extent,heading:Math.atan2(from.x-to.x,to.y-from.y)};
+  return {triangles,lines,lasers,pins,extent,heading:Math.atan2(from.x-to.x,to.y-from.y)};
 }
 
 // Depth interpolation in screen space is linear for an orthographic camera.
@@ -234,13 +239,33 @@ export function terrainViewer(canvas,tr) {
         return {x,y};
       }
     }
+    // Draw the measured chords in one pass above the ground, without
+    // following the terrace profile or hiding segments behind a riser.
+    for(const ray of mesh.lasers){
+      const a=project(ray.origin),b=project(ray.end);
+      path(a,b,'rgba(108,25,32,.66)',5);
+      path(a,b,'#ff9999',3.3);
+    }
+    for(const ray of mesh.lasers){
+      const a=project(ray.origin),b=project(ray.end);
+      for(const pin of [a,b]){
+        ctx.beginPath();ctx.arc(pin.x,pin.y,5.6,0,2*pi);
+        ctx.fillStyle='#ff9999';ctx.fill();ctx.strokeStyle='#923038';ctx.lineWidth=1.4;ctx.stroke();
+      }
+      if(labels){
+        const t=ray.id==='T1'?.52:.76;
+        const anchor=lerp(a,b,t);
+        const label=(!state.layers.points||!state.layers.labels?ray.id+' · ':'')+Number((ray.metres/.3048).toFixed(2))+' ft';
+        tag(label,anchor,'#a12e37',ray.id==='T1'?1:-1,false);
+      }
+    }
     const mid=project(vertex(model.centre(.5),-state.terrain.drop/2));
     for(const {point,p,isM} of mesh.pins) {
       const at=project(p),selected=point.id===focus;
       if(at.x<0 || at.y<0 || at.x>width || at.y>height) continue;
-      const color=point.id==='M1'?'#005067':isM?'#a33c20':'#164937';
+      const color=point.id==='T1'?'#ad2b38':point.id==='M1'?'#005067':isM?'#a33c20':'#164937';
       const showLabel=(labels&&state.layers.labels)||selected;
-      const box=showLabel?tag(point.id,at,color,at.x<mid.x?-1:1,selected):null;
+      const box=showLabel?tag(point.id==='T1'?'Test 1':point.id,at,color,at.x<mid.x?-1:1,selected):null;
       targets.push({id:point.id,at,box});
       ctx.lineWidth=1.8;ctx.strokeStyle='#fff';ctx.fillStyle=color;
       ctx.beginPath();ctx.arc(at.x,at.y,selected?6.5:4.3,0,2*pi);ctx.fill();ctx.stroke();
@@ -249,7 +274,7 @@ export function terrainViewer(canvas,tr) {
     readout.hidden=!selected;
     if (selected) {
       const {point,p}=selected;
-      readout.textContent=point.id+(point.id==='M1' && model.walls.some(w=>w.m1) ? tr(' · Full-width step',' · पूरी चौड़ाई की मेड़'):'')+'   ·   '+(point.id==='M2' && model.house.startOutside ? tr('Beyond draft','अनुमान से बाहर') : tr('Drop ≈ ','गिरावट ≈ ')+linearUnit(state,true).format(-p.z))+
+      readout.textContent=(point.id==='T1'?tr('Test 1 · Estimated position','टेस्ट 1 · अनुमानित स्थान'):point.id)+(point.id==='M1' && model.walls.some(w=>w.m1) ? tr(' · Full-width step',' · पूरी चौड़ाई की मेड़'):'')+'   ·   '+(point.id==='M2' && model.house.startOutside ? tr('Beyond draft','अनुमान से बाहर') : tr('Drop ≈ ','गिरावट ≈ ')+linearUnit(state,true).format(-p.z))+
         '   ·   '+point.lat.toFixed(6)+'°, '+point.lng.toFixed(6)+'°';
     }
     // Compass and horizontal scale, in the same metric as the model.

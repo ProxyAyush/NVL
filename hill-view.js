@@ -1,6 +1,6 @@
 import {currentLanguage} from './i18n.js';
 import {distance,coord,measurePolygon,linearUnit,areaValue} from './geometry.js';
-import {hillGeometry,terraceLevels,validTerrain,walkProfile} from './land.js';
+import {laserLines,hillGeometry,terraceLevels,validTerrain,walkProfile} from './land.js';
 import {terrainViewer} from './terrain.js';
 
 const el = id => document.getElementById(id);
@@ -81,6 +81,7 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
     const shape=boundary?.vertices.map(id=>lookup.get(id));
     const measurement=shape && measurePolygon(shape);
     if (measurement?.area) hill=hillGeometry(state);
+    if (hill) hill.lasers=laserLines(hill,survey.control);
     if (!hill && scene) setScene(false);
     if (scene) viewer.show(hill,state);
     for (const input of document.querySelectorAll('[data-hill]')) input.checked=state.view[input.dataset.hill];
@@ -176,7 +177,14 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
     if (view.house && hill?.house.markers.length===2) {
       L.polyline(hill.house.markers.map(hill.unproject),{...options,color:'#ad451d',weight:2.5,dashArray:'5 6'}).addTo(plan);
     }
+    const test=hill?.lasers.find(ray=>ray.id==='T1');
+    if (test && state.layers.points) {
+      const marker=L.circleMarker(hill.unproject(test.end),{radius:6,color:'#a5363e',weight:2,fillColor:'#ff9999',fillOpacity:1}).addTo(plan);
+      marker.bindTooltip('T1 · '+Math.round(test.metres/.3048)+' ft',{permanent:state.layers.labels,direction:'right'});
+      marker.bindPopup(tr('Test 1 · measured from P2, position estimated','टेस्ट 1 · P2 से मापा, अनुमानित स्थान'));
+    }
     if (!view.gps) return;
+    if (survey.control) L.circleMarker(survey.control.testPin,{radius:5,color:'#822590',fillColor:'#fff',fillOpacity:1}).addTo(plan).bindTooltip('GPS T1');
     L.polyline([...raw.slice(0,14),raw[0]],{...options,color:'#883fa6',weight:2.2,dashArray:'4 6'}).addTo(plan);
     for (const p of raw) {
       const dot=L.circleMarker(p,{radius:5,color:'#822590',fillColor:'#fff',weight:2,fillOpacity:1,interactive:browsing}).addTo(plan);
@@ -232,7 +240,9 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
       csv.push([id,'','','','',d,fixed(state.terrain.drop),'',...add(id,pos,inside?-hill.height(pos):null),inside?'Estimated':'Outside model'].join(','));
       return '<div><b>'+id+'</b> · '+(inside?d+' '+z.label:tr('Outside the model · unknown','मॉडल से बाहर · अज्ञात'))+'</div>';
     }).join('');
-    if(control) csv.push(['T1','P2','','','','',fixed(state.terrain.drop),'','',dUnit.value(control.test1),'Measured range only'].join(','));
+    const test=hill.lasers.find(ray=>ray.id==='T1');
+    if(test) csv.push(['T1','P2','','','',fixed(-test.end.z),fixed(state.terrain.drop),'',...add('T1',test.end,-test.end.z),'Laser range measured; position and drop estimated'].join(','));
+    else if(control) csv.push(['T1','P2','','','','',fixed(state.terrain.drop),'','',dUnit.value(control.test1),'Measured range only'].join(','));
     const summary=control?'<div class="drop-markers laser-control"><b>P2–P7 · '+tr('Measured','मापा हुआ')+'</b><br>'+
       tr('Direct ','सीधी दूरी ')+dUnit.format(control.slope)+' · '+tr('Drop ','गिरावट ')+z.format(control.drop)+'<br>'+
       tr('Horizontal ','क्षैतिज ')+dUnit.format(control.run)+' · 17.60°</div>'+
@@ -241,7 +251,7 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
     showDialog(tr('Drop below P1–P2','P1–P2 से गिरावट'),
       selectors()+summary+
       '<p class="dialog-note">'+tr('P1–P2 is zero. The two ends are level. Intermediate drops are estimates. The default plan divides each side in proportion to its original readings and assumes a uniform average grade between pins.','P1–P2 का स्तर शून्य है। दोनों सिरे समतल हैं। बीच की गिरावट अनुमानित है। मूल माप के अनुपात और औसत ढलान से बिंदु रखे गए हैं।')+'</p>'+
-      lines+(control?'<p class="dialog-note">P2–T1 · '+dUnit.format(control.test1)+' · '+tr('Laser range only. Position and drop unconfirmed.','केवल लेज़र दूरी। स्थान और गिरावट की पुष्टि बाकी है।')+'</p>':'')+
+      lines+(control?'<p class="dialog-note">P2–T1 · '+dUnit.format(control.test1)+' · '+(test?tr('Measured range. T1 position and drop are estimated using the GPS direction and terrain.','मापी गई दूरी। T1 का स्थान और गिरावट GPS की दिशा और मॉडल से अनुमानित हैं।'):tr('Measured range only. Outside model.','केवल मापी गई दूरी। मॉडल से बाहर।'))+'</p>':'')+
       '<h3>'+tr('Along each side','दोनों किनारों पर')+'</h3>'+
       '<p class="dialog-note">'+tr('Slope, run and step are from the previous pin. Total is the drop from P1–P2. Compare pins shows the original tape readings alongside the adjusted lengths.','ढलान, क्षैतिज दूरी और अंतर पिछले बिंदु से हैं। कुल गिरावट P1–P2 से है। माप मिलाएँ में मूल दूरियाँ देखें।')+'</p>'+
       banks+'<div class="drop-markers">'+markers+'</div>'+
@@ -448,13 +458,18 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
     const features=raw.map(p=>({type:'Feature',properties:{name:p.id,source:'original GPS'},geometry:{type:'Point',coordinates:[p.lng,p.lat]}}));
     features.push({type:'Feature',properties:{name:'Original field walk',level_widths_m:[survey.edges[0],survey.edges[6]],field_distances_m:survey.edges,measurement:'level at P1–P2 and P7–P8, slope chords otherwise',perimeter_order:raw.slice(0,14).map(p=>p.id),purchased_nali:survey.purchasedNali},
       geometry:{type:'LineString',coordinates:[...raw.slice(0,14),raw[0]].map(p=>[p.lng,p.lat])}});
-    if (survey.control) features.push({type:'Feature',properties:{name:'T1',source:'Original GPS · unresolved',range_from_P2_m:survey.control.test1},geometry:{type:'Point',coordinates:[...survey.control.testPin].reverse()}});
+    if (survey.control) features.push({type:'Feature',properties:{name:'GPS T1',source:'Original GPS',range_from_P2_m:survey.control.test1},geometry:{type:'Point',coordinates:[...survey.control.testPin].reverse()}});
     if (!hill) return features;
     features.push({type:'Feature',properties:{name:'Provisional elevations',datum:'P1 and P2 = 0 m',model_drop_m:state.terrain.drop,measured_P2_P7_m:survey.control?.slope,measured_drop_m:survey.control?.drop,measured_P2_T1_m:survey.control?.test1,model_chords_m:hill.chords,side_readings_m:state.terrain.readings},
       geometry:{type:'LineString',coordinates:[...hill.outline,hill.outline[0]].map(p=>{
         const q=hill.unproject(p);return [q.lng,q.lat,hill.height(p)];
       })}});
     const ll=p=>{const q=hill.unproject(p);return [q.lng,q.lat];};
+    for (const ray of hill.lasers) {
+      const pos=p=>[...ll(p),p.z];
+      features.push({type:'Feature',properties:{name:'P2–'+ray.id,measured_range_m:ray.metres,datum:'P2 = 0 m',estimated_target:ray.id==='T1'},geometry:{type:'LineString',coordinates:[pos(ray.origin),pos(ray.end)]}});
+      if(ray.id==='T1') features.push({type:'Feature',properties:{name:'T1',estimated:true},geometry:{type:'Point',coordinates:pos(ray.end)}});
+    }
     for (const [name,points] of [['House',hill.house.footprint],['Garden',hill.house.garden]]) {
       if (points.length) features.push({type:'Feature',properties:{name,proposal:true},geometry:{type:'Polygon',coordinates:[[...points,points[0]].map(ll)]}});
     }

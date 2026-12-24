@@ -242,3 +242,34 @@ export function hillGeometry(state) {
     surveyHeights,chords,residual,anchor,profiles};
 
 }
+
+// A single range does not determine a point. Use the bearing from fitted
+// P2 towards the original pin, and intersect the range with the model.
+export function laserLines(hill,control) {
+  if (!control) return [];
+  const origin={...hill.outline[1],z:hill.surveyHeights[1]};
+  const end={...hill.outline[6],z:hill.surveyHeights[6]};
+  const rays=[{id:'P7',origin,end,metres:control.slope}];
+  const [lat,lng]=control.testPin;
+  const gps=hill.project({lat,lng});
+  const radius=norm(origin,gps);
+  if(radius<.001) return rays;
+  const range=control.test1;
+  let lo=0,hi=range;
+  for(let i=0;i<50;i++){
+    const run=(lo+hi)/2;
+    const p=blend(origin,gps,run/radius);
+    if(Math.hypot(run,hill.height(p)-origin.z)<range) lo=run;
+    else hi=run;
+  }
+  const target=blend(origin,gps,hi/radius);
+  // At a vertical face, allow the intersection on the riser itself.
+  target.z=origin.z-Math.sqrt(Math.max(0,range*range-hi*hi));
+  let inside=false;
+  for(let i=0,j=hill.outline.length-1;i<hill.outline.length;j=i++){
+    const a=hill.outline[i],b=hill.outline[j];
+    if((a.y>target.y)!==(b.y>target.y) && target.x<(b.x-a.x)*(target.y-a.y)/(b.y-a.y)+a.x) inside=!inside;
+  }
+  if(inside) rays.push({id:'T1',origin,end:target,metres:range});
+  return rays;
+}
