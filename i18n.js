@@ -11,7 +11,7 @@ const hindi = {
   'Property':'संपत्ति','Ramgarh':'रामगढ़','Narayanpur':'नारायणपुर','nali':'नाली',
   'Ramgarh · Plan estimate':'रामगढ़ · अनुमानित नक्शा','Interactive 3D terrain':'ढलान का 3D नक्शा',
   'Illustrative terrain':'अनुमानित ढलान','Edit slope':'ढलान बदलें','Side view':'बगल से देखें','Orbit view':'तिरछा दृश्य',
-  'Hillside plan':'पहाड़ी भूखंड','Original GPS trace':'मूल GPS रेखा','Field distances':'मैदानी माप',
+  'Hillside plan':'पहाड़ी भूखंड','Original GPS trace':'मूल GPS रेखा','Model distances':'मॉडल की दूरियाँ',
   'Terrace edges':'सीढ़ीदार मेड़ें','House proposal':'प्रस्तावित घर','Garden and trees':'बगीचा और पेड़',
   'Reset view':'दृश्य रीसेट करें','House':'घर','Garden':'बगीचा','Terraces':'सीढ़ीदार खेत',
   'Fitted boundary':'अनुमानित सीमा','GPS trace':'GPS रेखा','M2 to M1':'M2 से M1',

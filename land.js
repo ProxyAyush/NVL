@@ -38,26 +38,13 @@ export const blend = (a,b,t) => ({x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t});
 const norm = (a,b) => Math.hypot(b.x-a.x,b.y-a.y);
 const clamp = n => Math.max(0,Math.min(1,n));
 
-// A tape stretched between two points measures the hypotenuse. Each
-// horizontal run comes from the provisional plan, never from the tape alone.
-// For a manually edited plan retain a drawable preview and report any
-// disagreement between the rendered chords and the readings separately.
+// Equal mean grade is an interpolation, not a measured local slope.
+// Longer and shorter field segments determine the fitted station spacing.
+// Use the actual plan stations so moving a pin changes its interpolated drop.
 export function walkProfile(readings,paths) {
-  return [readings.slice(0,5),readings.slice(5).reverse()].map((values,edge)=>{
-    const total=values.reduce((a,b)=>a+b,0);
-    if (!paths) return {total};
-    const {length,stations}=paths[edge];
-    const rises=values.map((d,i)=>{
-      const run=length*(stations[i+1]-stations[i]);
-      return Math.sqrt(Math.max(0,(d-run)*(d+run)));
-    });
-    const fall=rises.reduce((a,b)=>a+b,0);
-    const levels=[0];
-    // A tiny tie-breaker permits inversion even with a level segment.
-    const weights=rises.map((v,i)=>fall>1e-5 ? Math.max(v,1e-6) : stations[i+1]-stations[i]);
-    for (const step of weights) levels.push(levels.at(-1)+step);
-    return {total,fall,levels:levels.map(z=>z/levels.at(-1))};
-  });
+  return [readings.slice(0,5),readings.slice(5).reverse()].map((values,edge)=>({
+    total:values.reduce((a,b)=>a+b,0),levels:paths?.[edge].stations
+  }));
 }
 
 function interpolate(xs,ys,x) {
