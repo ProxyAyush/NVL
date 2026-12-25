@@ -9,6 +9,8 @@ export const systemEditor = 'Map maintenance';
 const recoveredPlot = {id:'P-prime',name:'P′',color:'#a54c1f',visible:true,vertices:["P'1","P'2",'P1','P2']};
 const plotPVertices = ['P3','P4','P5','P2'];
 const hColor = '#087781';
+const plotLRevision = 9;
+const plotLVertices = ['L1','L2','L3','L4'];
 const h12Estimates = new Set(['H12 Maps inside','H12 Maps outside','H12 Compass inside','H12 Compass outside']);
 
 export function loadSurvey(rows, scan = sheetPath, hill) {
@@ -43,15 +45,38 @@ export function recoverPublishedPlot(workspace, baseline) {
   return {...workspace,plots:[...workspace.plots,{...baseline,vertices:[...baseline.vertices]}]};
 }
 
+// The private service supplies the L pins. Until all four arrive, leave the
+// revision alone so a saved workspace can still receive the plot later.
+function addPlotL(workspace) {
+  if ((workspace.surveyRevision ?? 0) >= plotLRevision) return workspace;
+  const supplied = surveyPoints().filter(point => plotLVertices.includes(point.id));
+  if (supplied.length !== plotLVertices.length) return workspace;
+  const points = [...workspace.points];
+  const vertices = plotLVertices.map(id => {
+    const saved = points.find(point => point.id === id || point.name === id);
+    if (saved) return saved.id;
+    points.push(supplied.find(point => point.id === id));
+    return id;
+  });
+  const exists = workspace.plots.some(plot => plot.id === 'L' || plot.name === 'L');
+  return {...workspace,points,surveyRevision:plotLRevision,
+    plots:exists ? workspace.plots : [...workspace.plots,createPlot('L','#4a3fa6',vertices)]};
+}
+
 export function initialWorkspace() {
   const points = surveyPoints();
   const plots = [['P','#167351'],['Ap','#146bb2'],['Aap','#8b459d'],['Sp','#bd5d24'],['Ssp','#92700e'],['Jp','#b73c64'],['H',hColor]]
     .map(([name,color]) => createPlot(name,color,name === 'P' ? [...plotPVertices] : points.filter(point => point.group === name).map(point => point.id)));
-  return recoverPublishedPlot({points,plots,unit:'ha',bissaSqft:defaultBissaSqft,basemap:'street',surveyRevision,
-    layers:{base:true,plots:true,points:true,labels:true,between:true,snap:true,shade:true},overlay:sharedReference()},recoveredPlot);
+  return addPlotL(recoverPublishedPlot({points,plots,unit:'ha',bissaSqft:defaultBissaSqft,basemap:'street',surveyRevision,
+    layers:{base:true,plots:true,points:true,labels:true,between:true,snap:true,shade:true},overlay:sharedReference()},recoveredPlot));
 }
 
 export function upgradeWorkspace(workspace) {
+  if (workspace.land === 'ramgarh') return workspace;
+  return addPlotL(upgradeSurvey(workspace));
+}
+
+function upgradeSurvey(workspace) {
   const previousRevision = workspace.surveyRevision ?? 0;
   if (previousRevision >= surveyRevision && workspace.bissaSqft !== undefined) return workspace;
   if (previousRevision === 7) return {...recoverPublishedPlot(workspace,recoveredPlot),surveyRevision};
