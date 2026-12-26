@@ -1,5 +1,5 @@
 import {linearUnit} from './geometry.js';
-import {blend} from './land.js';
+import {blend,plantingHeight,plantingLabel,treeColor,treePosition} from './land.js';
 
 // A small orthographic renderer. All vertices, including terrace risers, are
 // in metres. A depth buffer keeps the scene correct at all viewing angles.
@@ -29,7 +29,72 @@ function clip(polygon,rect) {
   return out;
 }
 
-function makeScene(hill,state) {
+// Local wood, foliage and planting basin geometry. Heights represent the
+// saplings on the planting day. Soil patches follow the terrace.
+export function sapling(face,hill,root,point) {
+  const apple=point.species==='apple';
+  const H=point.heightFt*.3048,phase=point.kind==='estimate'?1.24:.38;
+  const local=(x,y,z)=>vertex({x:root.x+x*H,y:root.y+y*H},root.z+H*Math.min(1,z));
+  const radial=(r,t,z)=>local(r*Math.cos(t),r*Math.sin(t),z);
+  const ground=(r,t,offset=0)=>{
+    const p=radial(r,t,0);
+    return vertex(p,hill.height(p)+offset);
+  };
+  for(let i=0;i<18;i++) {
+    const soil=(k,r)=>ground(r*(1+.046*Math.sin(k*4)),k*pi/9,.013);
+    const a=soil(i,.18),b=soil(i+1,.18);
+    face([ground(0,0,.019),a,b],0x755032,.96+.08*Math.sin(13*i));
+    face([a,b,soil(i+1,.22),soil(i,.22)],0x98643b,1+.09*Math.cos(i));
+  }
+  // Tapered stems have circular cross-sections orthogonal to their axes.
+  function stem(a,b,r,s) {
+    const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,n=Math.hypot(dx,dy,dz);
+    const theta=Math.atan2(dy,dx),ca=Math.cos(theta),sa=Math.sin(theta);
+    const at=(p,r,i)=>{
+      const u=H*r*Math.cos(i*pi/3),v=H*r*Math.sin(i*pi/3);
+      return {x:p.x-u*sa+v*ca*dz/n,y:p.y+u*ca+v*sa*dz/n,
+        z:Math.min(root.z+H,p.z-v*Math.hypot(dx,dy)/n)};
+    };
+    for(let j=0;j<6;j++)
+      face([at(a,r,j),at(a,r,j+1),at(b,s,j+1),at(b,s,j)],0x794225,.88+.26*Math.cos(theta+j));
+  }
+  // Folded leaves with a lighter midrib. The bay has long, lanceolate leaves.
+  const colors=apple?[0x347633,0x57943b,0x417f29,0x75a638]:[0x12634b,0x207558,0x288140,0x519233];
+  function leaf(base,t,i,scale=1) {
+    const len=(apple?.095:.156)*H*scale,w=len*(apple?.32:.185);
+    const axis=(u,v,z)=>({x:base.x+len*u*Math.cos(t)-v*w*Math.sin(t),
+      y:base.y+len*u*Math.sin(t)+v*w*Math.cos(t),z:Math.min(root.z+H,base.z+z*len)});
+    const tip=axis(1,0,.14+.32*Math.sin(i*2)),mid=axis(.48,0,.29);
+    const col=colors[i%4];
+    for(const sign of [-1,1]) {
+      const edge=axis(.44,sign,.16+sign*.1*Math.cos(i));
+      face([base,edge,mid],col,sign===1?1.12:.83);
+      face([edge,tip,mid],col,sign===1?1.22:.96);
+    }
+  }
+  const trunk=z=>local(.014*Math.sin(z*6)*z,.012*Math.cos(z*5)*z,z);
+  const n=apple?8:13;
+  for(let k=0;k<8;k++) stem(trunk(k/8),trunk((k+1)/8),.021-.002*k,.019-.002*k);
+  for(let i=0;i<n;i++){
+    const f=i/n,t=i*2.39996+phase;
+    const start=trunk((apple?.32:.19)+(apple?.53:.68)*f);
+    const level=(apple?.54:.32)+(apple?.36:.59)*f;
+    const r=(apple?.23+.051*Math.sin(f*4.7):.2*(1-f*.75))*(1+.05*Math.cos(i*3));
+    const joint=radial(r*.61,t+.11,level-.094),end=radial(r,t,level);
+    stem(start,joint,.011,.008);
+    stem(joint,end,.008,.004);
+    for (const sign of [-1,1]) {
+      const fork=radial(r*.94,t+sign*.39,level+.038);
+      stem(joint,fork,.0065,.003);
+      for(let j=0;j<4;j++) leaf(lerp(joint,fork,.4+j*.19),t+sign*(.52+j*1.48),i*7+j,.74+.17*j);
+    }
+    for(let j=0;j<5;j++) leaf(lerp(joint,end,.35+.16*j),t+j*2.4,i+j);
+  }
+  for(let i=0;i<8;i++) leaf(trunk(.83+i*.021),i*2.4,i,1-i*.06);
+  return trunk(1);
+}
+
+export function makeScene(hill,state) {
   const triangles=[],lines=[],pins=[];
   const face=(points,tint,light=1)=>{
     const rgb=shade(tint,light);
@@ -126,16 +191,18 @@ function makeScene(hill,state) {
   if (planting) border(house.garden,'garden');
   if (layers.points) {
     for(const point of state.points) {
-      if (!/^P([1-9]|1[0-4])$|^M[12]$/.test(point.id)) continue;
-      const p=hill.project(point);
-      pins.push({point,p:vertex(p,hill.height(p)),isM:point.id.startsWith('M')});
+      if (!point.plantedOn && !/^P([1-9]|1[0-4])$|^M[12]$/.test(point.id)) continue;
+      const xy=hill.project(point),p=vertex(xy,hill.height(xy));
+      const tip=point.plantedOn ? sapling(face,hill,p,point) : null;
+      pins.push({point,p,tip,isM:point.id.startsWith('M')});
     }
   }
   const lasers=hill.lasers??[];
   const test=lasers.find(r=>r.id==='T1');
   if(test) pins.unshift({point:{id:'T1',...hill.unproject(test.end)},p:test.end,isM:false});
   // Keep endpoint labels visible even when neighbouring terrace pins are close.
-  pins.sort((a,b)=>['T1','P2','P7'].includes(b.point.id)-['T1','P2','P7'].includes(a.point.id));
+  const priority=pin=>pin.tip?2:Number(['T1','P2','P7'].includes(pin.point.id));
+  pins.sort((a,b)=>priority(b)-priority(a));
   const corners=walls.flatMap(w=>[vertex(w.a,-w.drop),vertex(w.b,-w.drop)]);
   const extent=[...corners,...corners.map(bottom)];
   for (const pin of pins) if (!pin.isM || hill.walls.some(w=>Math.hypot(w.a.x-pin.p.x,w.a.y-pin.p.y)<30)) extent.push(pin.p);
@@ -166,6 +233,10 @@ function fillTriangle(buffer,depth,width,height,a,b,c,rgb) {
 export function terrainViewer(canvas,tr) {
   let ctx,mesh,model,state,scheduled=false,bitmap,depth;
   let angle,tilt,zoom=1,panX=0,panY=0,side=false,labels=true,focus='',targets=[];
+  let orchardView=false,closeup='';
+  const orchardButton=document.createElement('button');
+  orchardButton.id='scene-orchard';
+  el('scene-config').before(orchardButton);
   const pointers=new Map();
   const readout=el('scene-readout');
   const byId = id=>mesh.pins.find(k=>k.point.id===id);
@@ -185,13 +256,22 @@ export function terrainViewer(canvas,tr) {
       const v=p.y*cos-p.x*sin;
       return {x:p.x*cos+p.y*sin,y:v*st-p.z*ct,z:v*ct+p.z*st};
     };
-    const pts=mesh.extent.map(rotate);
+    const tree=closeup && byId(closeup);
+    const group=mesh.pins.filter(pin=>pin.tip);
+    const framing=orchardView && group.length ? group.flatMap(pin=>[pin.p,pin.tip]) : mesh.extent;
+    const pts=framing.map(rotate);
     const xs=pts.map(p=>p.x),ys=pts.map(p=>p.y);
     const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
     const short=height<420, marginX=width<480 ? 87 : 138,marginY=short ? 108 : 159;
-    const scale=zoom*Math.max(1,Math.min((width-marginX)/(maxX-minX),(height-marginY)/(maxY-minY)));
-    const ox=(width-22)/2-scale*(maxX+minX)/2+panX;
-    const oy=(height+(short?5:7))/2-scale*(maxY+minY)/2+panY;
+    const centre=tree ? rotate(lerp(tree.p,tree.tip,.5)) : {x:(maxX+minX)/2,y:(maxY+minY)/2};
+    const size=tree ? tree.point.heightFt*.3048 : 0;
+    const sx=tree ? 1.45*size : Math.max(orchardView?2:1,maxX-minX);
+    const sy=tree ? 1.25*size : Math.max(orchardView?2:1,maxY-minY);
+    const spareY=tree?Math.min(height*.55,177):orchardView?Math.min(height*.54,205):marginY;
+    const spareX=orchardView&&!tree ? (width<480?118:195) : marginX;
+    const scale=zoom*Math.max(1,Math.min((width-spareX)/sx,(height-spareY)/sy));
+    const ox=(width-(orchardView&&!tree?41:22))/2-scale*centre.x+panX;
+    const oy=(height+(tree?-25:short?5:7))/2-scale*centre.y+panY;
     function project(p,r=1){
       const q=rotate(p);
       return {x:(q.x*scale+ox)*r,y:(q.y*scale+oy)*r,z:q.z};
@@ -221,14 +301,19 @@ export function terrainViewer(canvas,tr) {
     ctx.setLineDash([]);
     ctx.textAlign='center';ctx.textBaseline='middle';
     ctx.font='bold 11px Inter, sans-serif';
-    const taken=[];
+    const taken=mesh.pins.filter(p=>!orchardView||p.tip).map(pin=>({...project(pin.p),w:10,h:10}));
+    if (orchardView) {
+      // The survey badge, zoom tools and footer sit above the canvas.
+      taken.push({x:84,y:35,w:168,h:70},{x:width-27,y:129,w:54,h:258},
+        {x:width/2,y:height-24,w:330,h:48});
+    }
     targets=[];
     function tag(label,at,color,sign,selected) {
       const w=Math.max(29,ctx.measureText(label).width+12),h=21;
-      for(const dir of [sign,-sign]) for(const dy of [0,-22,22,-44,44]){
-        const x=at.x+dir*(w/2+11),y=at.y+dy;
+      for(const gap of [11,33,60]) for(const dir of [sign,-sign]) for(const dy of [0,-22,22,-44,44,-66,66]){
+        const x=at.x+dir*(w/2+gap),y=at.y+dy;
         if(x-w/2<3||x+w/2>width-5 || y<28||y>height-35 || (x>width-62 && y<256)) continue;
-        if(taken.some(b=>Math.abs(b.x-x)<(w+b.w)/2+3 && Math.abs(b.y-y)<h+1)) continue;
+        if(taken.some(b=>Math.abs(b.x-x)<(w+b.w)/2+3 && Math.abs(b.y-y)<(h+(b.h??h))/2+1)) continue;
         taken.push({x,y,w});
         path(at,{x:x-dir*w/2,y},color,.95);
         ctx.fillStyle=selected?color:'#ffffff';
@@ -236,17 +321,18 @@ export function terrainViewer(canvas,tr) {
         ctx.lineWidth=1;
         ctx.beginPath();ctx.roundRect(x-w/2,y-h/2,w,h,6);ctx.fill();ctx.stroke();
         ctx.fillStyle=selected?'#fff':color;ctx.fillText(label,x,y+.5);
-        return {x,y};
+        return {x,y,w};
       }
     }
     // Draw the measured chords in one pass above the ground, without
     // following the terrace profile or hiding segments behind a riser.
-    for(const ray of mesh.lasers){
+    const rays=orchardView?[]:mesh.lasers;
+    for(const ray of rays){
       const a=project(ray.origin),b=project(ray.end);
       path(a,b,'rgba(108,25,32,.66)',5);
       path(a,b,'#ff9999',3.3);
     }
-    for(const ray of mesh.lasers){
+    for(const ray of rays){
       const a=project(ray.origin),b=project(ray.end);
       for(const pin of [a,b]){
         ctx.beginPath();ctx.arc(pin.x,pin.y,5.6,0,2*pi);
@@ -260,11 +346,35 @@ export function terrainViewer(canvas,tr) {
       }
     }
     const mid=project(vertex(model.centre(.5),-state.terrain.drop/2));
-    for(const {point,p,isM} of mesh.pins) {
-      const at=project(p),selected=point.id===focus;
+    for(const {point,p,isM,tip} of mesh.pins) {
+      if (orchardView && !tip && (tree || !['P7','P8'].includes(point.id))) continue;
+      const at=project(tip??p),selected=point.id===focus;
       if(at.x<0 || at.y<0 || at.x>width || at.y>height) continue;
-      const color=point.id==='T1'?'#ad2b38':point.id==='M1'?'#005067':isM?'#a33c20':'#164937';
+      const color=tip?treeColor(point):point.id==='T1'?'#ad2b38':point.id==='M1'?'#005067':isM?'#a33c20':'#164937';
       const showLabel=(labels&&state.layers.labels)||selected;
+      if (tip) {
+        const root=project(p),estimated=point.kind==='estimate';
+        const height=plantingHeight(point,tr(false,true));
+        const label=(estimated?'≈ ':'')+(!orchardView && width<480 ? point.id : point.name)+(orchardView?' · '+height:'');
+        const box=showLabel && !tree ? tag(label,at,color,at.x<width/2?-1:1,selected) : null;
+        targets.push({id:point.id,at,root,box});
+        if (tree && selected && labels) {
+          const x=Math.max(42,root.x-Math.max(55,size*scale*.48));
+          const cap=(y)=>path({x:x-6,y},{x:x+6,y},'#fff',2.5);
+          path({x,y:root.y},{x,y:at.y},'#fff',3.5);
+          path({x,y:root.y},{x,y:at.y},color,1.5,[4,3]);
+          cap(at.y);cap(root.y);
+          const y=(root.y+at.y)/2;
+          ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(x-27,y-11,54,22,6);ctx.fill();
+          ctx.fillStyle='#fff';ctx.fillText(height,x,y);
+        }
+        if (!tree) {
+          ctx.beginPath();ctx.arc(root.x,root.y,estimated?6:4,0,2*pi);
+          ctx.strokeStyle=color;ctx.lineWidth=1.8;ctx.fillStyle=estimated?'#fff5dd':'#fff';
+          ctx.setLineDash(estimated?[3,2]:[]);ctx.fill();ctx.stroke();ctx.setLineDash([]);
+        }
+        continue;
+      }
       const box=showLabel?tag(point.id==='T1'?'Test 1':point.id,at,color,at.x<mid.x?-1:1,selected):null;
       targets.push({id:point.id,at,box});
       ctx.lineWidth=1.8;ctx.strokeStyle='#fff';ctx.fillStyle=color;
@@ -274,7 +384,9 @@ export function terrainViewer(canvas,tr) {
     readout.hidden=!selected;
     if (selected) {
       const {point,p}=selected;
-      readout.textContent=(point.id==='T1'?tr('Test 1 · Estimated position','टेस्ट 1 · अनुमानित स्थान'):point.id)+(point.id==='M1' && model.walls.some(w=>w.m1) ? tr(' · Full-width step',' · पूरी चौड़ाई की मेड़'):'')+'   ·   '+(point.id==='M2' && model.house.startOutside ? tr('Beyond draft','अनुमान से बाहर') : tr('Drop ≈ ','गिरावट ≈ ')+linearUnit(state,true).format(-p.z))+
+      readout.textContent=point.plantedOn ?
+        [point.name,treePosition(point,tr(false,true)),plantingLabel(point,tr(false,true)),plantingHeight(point,tr(false,true))].join(' · ') :
+        (point.id==='T1'?tr('Test 1 · Estimated position','टेस्ट 1 · अनुमानित स्थान'):point.id)+(point.id==='M1' && model.walls.some(w=>w.m1) ? tr(' · Full-width step',' · पूरी चौड़ाई की मेड़'):'')+'   ·   '+(point.id==='M2' && model.house.startOutside ? tr('Beyond draft','अनुमान से बाहर') : tr('Drop ≈ ','गिरावट ≈ ')+linearUnit(state,true).format(-p.z))+
         '   ·   '+point.lat.toFixed(6)+'°, '+point.lng.toFixed(6)+'°';
     }
     // Compass and horizontal scale, in the same metric as the model.
@@ -302,7 +414,20 @@ export function terrainViewer(canvas,tr) {
     scheduled=true;
     window.requestAnimationFrame(render);
   }
+  function orchard(id='') {
+    if (!mesh?.pins.some(pin=>pin.tip)) return;
+    orchardView=true;
+    closeup=focus=byId(id)?.tip?id:'';
+    zoom=1;panX=panY=0;side=false;
+    angle=mesh.heading-.12;tilt=closeup?.29:.48;
+    orchardButton.setAttribute('aria-pressed','true');
+    el('scene-angle').textContent='Side view';
+    draw();
+  }
+  orchardButton.onclick=()=>orchard();
   function reset(profile=false){
+    orchardView=false;closeup='';
+    orchardButton.setAttribute('aria-pressed','false');
     zoom=1;panX=panY=0;side=profile;focus='';
     angle=mesh.heading-(side?pi/2:.85);
     tilt=side?0:.535;
@@ -362,19 +487,33 @@ export function terrainViewer(canvas,tr) {
     if (!p || p.drag) return;
     const bounds=canvas.getBoundingClientRect(),x=e.clientX-bounds.left,y=e.clientY-bounds.top;
     const distance=a=>a?Math.hypot(a.x-x,a.y-y):Infinity;
-    const scores=targets.map(t=>[t.id,Math.min(distance(t.at),distance(t.box))]).sort((a,b)=>a[1]-b[1]);
-    focus=scores[0]?.[1]<20 && focus!==scores[0][0]?scores[0][0]:'';
+    const score=t=>{
+      if (t.box && Math.abs(x-t.box.x)<=t.box.w/2 && Math.abs(y-t.box.y)<=11) return 0;
+      if(!t.root) return distance(t.at);
+      const dx=t.root.x-t.at.x,dy=t.root.y-t.at.y;
+      const f=clamp(((x-t.at.x)*dx+(y-t.at.y)*dy)/(dx*dx+dy*dy||1),0,1);
+      return distance({x:t.at.x+f*dx,y:t.at.y+f*dy});
+    };
+    const scores=targets.map(t=>[t.id,score(t)]).sort((a,b)=>a[1]-b[1]);
+    const id=scores[0]?.[1]<20?scores[0][0]:'';
+    if (closeup) return orchard();
+    if (byId(id)?.tip) return orchard(id);
+    focus=focus!==id?id:'';
     draw();
   });
   canvas.addEventListener('lostpointercapture',e=>pointers.delete(e.pointerId));
   new ResizeObserver(draw).observe(canvas);
   return {
+    orchard,
     show(hill,data) {
       const first=!mesh;
       ctx??=canvas.getContext('2d');
       model=hill;state=data;
       mesh=makeScene(hill,data);
-      if (first) reset();
+      orchardButton.textContent=tr('Trees','पेड़');
+      orchardButton.hidden=!mesh.pins.some(pin=>pin.tip);
+      if (first || orchardButton.hidden && orchardView) reset();
+      else if (closeup && !byId(closeup)) orchard();
       else draw();
     },
     hide(){mesh=model=state=bitmap=depth=null;focus='';pointers.clear();readout.hidden=true;}

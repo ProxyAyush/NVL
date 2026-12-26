@@ -117,3 +117,37 @@
 .hill-units .field{margin:0;min-width:0}
 .hill-units select{width:100%;min-width:0;padding:7px 5px}
 .drop-list thead th{line-height:1.3}
+
+/* Actual plantings remain independent of the proposed house garden. */
+.orchard {margin:0 0 12px;color:#183e32}
+.orchard-header,.orchard-tree {display:flex;align-items:center;gap:7px}
+.orchard-header {justify-content:space-between;margin-bottom:6px}
+.orchard-header h3 {font-size:1rem;margin:0 0 2px}
+.orchard-header span,.orchard-tree small,.hill-dimensions span {font-size:.8125rem;color:#435f55}
+.orchard-header>div:last-child {display:flex;gap:4px}
+.orchard-header button {min-height:36px;min-width:39px;border-radius:7px;border:1px solid #a4c0b5;font-size:.875rem;font-weight:650;color:#195341;background:#fff}
+.orchard-header [data-model] {background:#195441;color:white;border-color:#195441}
+.orchard-header button:hover {background:#d1ebdd;color:#124936}
+.orchard-tree {border:0;border-top:1px solid #d8e5de;background:transparent;padding:7px 2px;width:100%;min-height:39px;color:inherit;text-align:left;font-size:.875rem}
+.orchard-tree:hover,.orchard-tree:focus-visible {background:#e6f2eb}
+.orchard-tree:before {content:"";flex:none;width:11px;height:11px;border-radius:100% 15% 100% 18%;background:var(--tree)}
+.orchard-tree.estimated:before {border:2px dashed var(--tree);background:#ffeed1}
+.orchard-tree>span {flex:1;font-weight:650;overflow-wrap:anywhere}
+.orchard-tree small {display:block;max-width:34%;text-align:right;font-weight:500}
+.orchard-tree span small {max-width:none;text-align:left}
+.orchard-tree.estimated>small {color:#894808}
+.orchard-tree b {min-width:49px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.hill-dimensions {display:flex;justify-content:space-between;gap:5px;flex-wrap:wrap;padding:10px 0 3px}
+.hill-dimensions b {font-size:.875rem;display:block;color:#1b4136;margin-top:3px}
+.hill-dimensions span {font-size:.75rem}
+.orchard-pin .pin-dot {height:17px;width:17px;border-radius:100% 20% 100% 20%;box-shadow:0 0 0 1px var(--pin),0 2px 5px #0d422c52}
+.orchard-pin.estimate .pin-dot {border-style:dashed}
+.point-label.tree-label {background:#074e3e;border-color:white;color:white;font-size:12px}
+.point-label.tree-estimate {background:#844308;border-style:dashed}
+.tree-detail {color:#225040;line-height:1.5;font-size:.875rem}
+#scene-orchard {white-space:nowrap}
+#scene-orchard[aria-pressed="true"] {background:#1b5342;color:white}
+@media (max-width:480px) {
+  .scene-footer:has(#scene-orchard:not([hidden])) button {padding-inline:5px;font-size:.75rem}
+  .scene-footer:has(#scene-orchard:not([hidden])) {width:max-content;max-width:98%;gap:0}
+}

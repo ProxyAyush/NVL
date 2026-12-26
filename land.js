@@ -8,10 +8,32 @@ export function makeHillWorkspace(survey) {
   });
   return {
     land:'ramgarh', surveyRevision:8, bissaSqft:1361.25,
-    points, plots:[{id:'hill',name:'Ramgarh',color:'#176949',visible:true,vertices:points.slice(0,14).map(p=>p.id)}],
+    points:[...points,...structuredClone(survey.plantings ?? [])],
+    plots:[{id:'hill',name:'Ramgarh',color:'#176949',visible:true,vertices:points.slice(0,14).map(p=>p.id)}],
     terrain:{...structuredClone(survey.assumptions), readings:[...survey.edges.slice(1,6),...survey.edges.slice(7)]}
   };
 }
+
+export function validPlanting({plantedOn:day,heightFt,species}) {
+  if (!Number.isFinite(heightFt) || heightFt<=0 || heightFt>330 || !['apple','tezpatta'].includes(species)) return false;
+  if (typeof day!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const date=new Date(day+'T00:00:00Z');
+  return Number.isFinite(+date) && date.toISOString().slice(0,10)===day;
+}
+
+export function plantingLabel(point,hi=false) {
+  const date=new Intl.DateTimeFormat(hi?'hi-IN':'en-GB',{
+    day:'numeric',month:'long',year:'numeric',timeZone:'UTC'
+  }).format(new Date(point.plantedOn+'T00:00:00Z'));
+  return (hi?'रोपण · ':'Planted ')+date;
+}
+
+export const treePosition=(point,hi=false)=>point.kind==='estimate'
+  ? (hi?'अनुमानित स्थान':'Estimated position')
+  : point.source?'GPS':(hi?'दर्ज स्थान':'Mapped position');
+
+export const treeColor=point=>point.kind==='estimate'?'#94500b':point.species==='tezpatta'?'#00645e':'#28601b';
+export const plantingHeight=(point,hi=false)=>'≈ '+point.heightFt+(hi?' फ़ुट':' ft');
 
 // This validator is also embedded in the Worker by the build script.
 export function validTerrain(model) {

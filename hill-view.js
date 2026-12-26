@@ -1,6 +1,6 @@
 import {currentLanguage} from './i18n.js';
 import {distance,coord,measurePolygon,linearUnit,areaValue} from './geometry.js';
-import {laserLines,hillGeometry,terraceLevels,validTerrain,walkProfile} from './land.js';
+import {laserLines,hillGeometry,terraceLevels,validTerrain,walkProfile,plantingLabel,plantingHeight,treeColor,treePosition} from './land.js';
 import {terrainViewer} from './terrain.js';
 
 const el = id => document.getElementById(id);
@@ -10,7 +10,7 @@ const rawField = (key,label,value,min,max,step='any') =>
   '<label class="field">'+label+'<input type="number" inputmode="decimal" name="'+key+
   '" value="'+value+'" min="'+min+'" max="'+max+'" step="'+step+'" required></label>';
 
-export function setupHillside({map,L,survey,getState,commit,showDialog,closeDialog,notify,browse,fit}) {
+export function setupHillside({map,L,survey,getState,showOrchard,escapeHtml,commit,showDialog,closeDialog,notify,browse,fit}) {
   const length=()=>linearUnit(getState());
   const vertical=()=>linearUnit(getState(),true);
   const meters=n=>length().format(n,1);
@@ -67,6 +67,37 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
       commit({...state,view:{...state.view,[input.dataset.hill]:input.checked}});
     };
   }
+  function orchard3d(id) {
+    if (!hill) return;
+    if (!getState().layers.points) showOrchard();
+    if (!scene) setScene(true);
+    viewer.orchard(id);
+  }
+  function orchardPanel(state) {
+    const trees=state.points.filter(p=>p.plantedOn);
+    if (!trees.length) return;
+    const hi=currentLanguage()==='hi';
+    const sameDay=trees.every(p=>p.plantedOn===trees[0].plantedOn);
+    const section=document.createElement('section');
+    section.className='orchard';
+    section.innerHTML='<div class="orchard-header"><div><h3>'+tr('Orchard','फल बाग')+'</h3>'+
+      (sameDay?'<span>'+plantingLabel(trees[0],hi)+'</span>':'')+'</div>'+
+      '<div><button type="button" data-plan title="'+tr('Show trees on map','नक्शे पर पेड़ देखें')+'">2D</button>'+
+      (hill?'<button type="button" data-model title="'+tr('Show trees in 3D','3D में पेड़ देखें')+'">3D</button>':'')+'</div></div>';
+    section.querySelector('[data-plan]').onclick=()=>showOrchard();
+    if(hill) section.querySelector('[data-model]').onclick=()=>orchard3d();
+    for (const tree of trees) {
+      const row=document.createElement('button');
+      row.type='button';
+      row.className='orchard-tree'+(tree.kind==='estimate'?' estimated':'');
+      row.style.setProperty('--tree',treeColor(tree));
+      row.innerHTML='<span>'+escapeHtml(tree.name)+(sameDay?'':'<small>'+plantingLabel(tree,hi)+'</small>')+'</span>'+
+        '<small>'+treePosition(tree,hi)+'</small><b>'+plantingHeight(tree,hi)+'</b>';
+      row.onclick=()=>scene?orchard3d(tree.id):showOrchard(tree);
+      section.append(row);
+    }
+    ui.prepend(section);
+  }
   function update(state) {
     const active=state.land==='ramgarh';
     ui.hidden=el('hill-views').hidden=el('hill-layers').hidden=!active;
@@ -104,6 +135,16 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
         (hill.residual>.025?tr(' Earlier readings give relative spacing only.',' पुराने माप से सापेक्ष दूरी ली गई है।'):'') : reason())+'</p>'+
       '<div class="proposal"><div><span>'+tr('Original side totals','मूल माप का जोड़')+'</span><b>'+meters(down.total)+' / '+meters(up.total)+'</b></div>'+
       '<div><span>'+tr('Proposed house','प्रस्तावित घर')+'</span><b>'+summary+'</b></div></div>';
+    if (hill) {
+      const width=distance(shape[0],shape[1]), run=distance(shape[1],shape[6]);
+      const dims=document.createElement('div');
+      dims.className='hill-dimensions';
+      dims.innerHTML='<div><span>'+tr('Width · P1–P2','चौड़ाई · P1–P2')+'</span><b>'+length().format(width)+'</b></div>'+
+        '<div><span>'+tr('Run · P2–P7','क्षैतिज · P2–P7')+'</span><b>'+length().format(run)+'</b></div>'+
+        '<div><span>'+tr('Plan estimate','अनुमानित क्षेत्र')+'</span><b>'+areaText(measurement.area)+'</b></div>';
+      ui.querySelector('.hill-stats').after(dims);
+    }
+    orchardPanel(state);
     bindUnits(ui);
     el('point-drops').onclick=pointDrops;
     el('measurements').onclick=compare;
@@ -243,6 +284,15 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
     const test=hill.lasers.find(ray=>ray.id==='T1');
     if(test) csv.push(['T1','P2','','','',fixed(-test.end.z),fixed(state.terrain.drop),'',...add('T1',test.end,-test.end.z),'Laser range measured; position and drop estimated'].join(','));
     else if(control) csv.push(['T1','P2','','','','',fixed(state.terrain.drop),'','',dUnit.value(control.test1),'Measured range only'].join(','));
+    for (const p of state.points.filter(p=>p.plantedOn)) {
+      const pos=hill.project(p),fall=-hill.height(pos);
+      const label=escapeHtml(p.name)+(p.kind==='estimate'?' ≈':'');
+      // Report the estimated ground drop at the trunk, not the canopy height.
+      const fields=add(label,pos,fall);
+      const name=(/^[=+@-]/.test(p.name)?"'":"")+p.name.replaceAll('"','""');
+      csv.push(['"'+name+'"','','','','',fixed(fall),fixed(state.terrain.drop),'',...fields,
+        treePosition(p)+' / estimated ground drop / planted '+p.plantedOn+' / approx '+p.heightFt+' ft'].join(','));
+    }
     const summary=control?'<div class="drop-markers laser-control"><b>P2–P7 · '+tr('Measured','मापा हुआ')+'</b><br>'+
       tr('Direct ','सीधी दूरी ')+dUnit.format(control.slope)+' · '+tr('Drop ','गिरावट ')+z.format(control.drop)+'<br>'+
       tr('Horizontal ','क्षैतिज ')+dUnit.format(control.run)+' · 17.60°</div>'+
@@ -480,5 +530,5 @@ export function setupHillside({map,L,survey,getState,commit,showDialog,closeDial
   window.addEventListener('lands-language',()=>{
     if(getState().land==='ramgarh') { update(getState()); drawPlan(getState(),'browse'); }
   });
-  return {update,drawPlan,closeScene:()=>setScene(false),exportPlan};
+  return {update,drawPlan,orchard3d,closeScene:()=>setScene(false),exportPlan};
 }

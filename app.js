@@ -1,7 +1,7 @@
 import {currentLanguage} from './i18n.js';
 import {hillSurvey, initialWorkspace, scanSource, sharedReference, systemEditor, upgradeWorkspace} from './seed.js';
 import {sharedRequest as request} from './shared.js';
-import {makeHillWorkspace,validTerrain} from './land.js';
+import {makeHillWorkspace,validTerrain,validPlanting,plantingHeight,plantingLabel,treeColor,treePosition} from './land.js';
 import {setupHillside} from './hill-view.js';
 import {areaValue, coord, distance, lengthValue as metricLength, linearUnit, lineLength, measurePolygon, units} from './geometry.js';
 
@@ -80,15 +80,17 @@ function writeStore(db, data, sync) {
 }
 
 let property = hillSurvey ? 'ramgarh' : 'narayanpur';
+let openOrchard = new URLSearchParams(window.location.search).get('view')==='ramgarh-orchard';
 let openDrops = new URLSearchParams(window.location.search).get('view')==='ramgarh-drops';
 let openRelief = new URLSearchParams(window.location.search).get('view')==='ramgarh-3d';
 try {
+  openOrchard ||= window.sessionStorage.getItem('y-lands-next-view')==='ramgarh-orchard';
   openDrops ||= window.sessionStorage.getItem('y-lands-next-view')==='ramgarh-drops';
   openRelief ||= window.sessionStorage.getItem('y-lands-next-view')==='ramgarh-3d';
   window.sessionStorage.removeItem('y-lands-next-view');
 } catch {}
 try {
-  if (!openDrops && !openRelief && localStorage.getItem('y-lands-property') === 'narayanpur') property = 'narayanpur';
+  if (!openOrchard && !openDrops && !openRelief && localStorage.getItem('y-lands-property') === 'narayanpur') property = 'narayanpur';
 } catch {}
 const isHill = () => property === 'ramgarh';
 const sharedRequest = (path,data) => request(path,data,property);
@@ -328,7 +330,10 @@ focusOutline.innerHTML = '<path class="focus-fill"/><path class="focus-halo"/><p
 $('map').append(focusOutline);
 const markerById = new Map();
 const getVertices = plot => plot.vertices.map(id => pointIndex.get(id)).filter(Boolean);
-const pinColor = point => isHill() && ['M1','M2'].includes(point.id) ? '#b24524' : point.kind === 'estimate' ? '#8b5a15' : state.plots.find(plot => plot.name === point.group)?.color
+const treeCaption = point => plantingLabel(point,currentLanguage()==='hi')+' · '+plantingHeight(point,currentLanguage()==='hi');
+const locationQuality = point => treePosition(point,currentLanguage()==='hi');
+const pointLabel = point => (point.plantedOn && point.kind==='estimate'?'≈ ':'')+point.name;
+const pinColor = point => point.plantedOn ? treeColor(point) : isHill() && ['M1','M2'].includes(point.id) ? '#b24524' : point.kind === 'estimate' ? '#8b5a15' : state.plots.find(plot => plot.name === point.group)?.color
   ?? usage.get(point.id)?.[0]?.color ?? '#596861';
 const plotMeasurement = plot => measurePolygon(getVertices(plot));
 const lengthValue = n => isHill() ? linearUnit(state).format(n,1) : metricLength(n);
@@ -360,6 +365,19 @@ function fitAll() {
   selectedPoint = selectedPlot = null;
   render();
   fit(state.points,isHill() ? 22.5 : 18.5);
+}
+function showOrchard(point) {
+  const trees=state.points.filter(p=>p.plantedOn);
+  if (!isHill() || !trees.length) return;
+  hill.closeScene();
+  setMode('browse');
+  map.closePopup();
+  state={...state,layers:{...state.layers,points:true,labels:true}};
+  selectedPoint=null;
+  selectedPlot='hill';
+  render();
+  fit([...trees,...state.points.filter(p=>['P7','P8'].includes(p.id))],23);
+  if (point) choosePoint(point,false);
 }
 function choosePlot(plot) {
   hill.closeScene();
@@ -468,9 +486,9 @@ function renderMap() {
   markerById.clear();
   const currentPlot = plotIndex.get(selectedPlot);
   const currentPoint = pointIndex.get(selectedPoint);
-  $('map-title').textContent = (isHill() && currentPlot?.id==='hill' ? 'Ramgarh · Plan estimate' : currentPlot?.name) ?? currentPoint?.name ?? 'Survey overview';
+  $('map-title').textContent = (isHill() && currentPlot?.id==='hill' ? 'Ramgarh · Plan estimate' : currentPlot?.name) ?? (currentPoint ? pointLabel(currentPoint) : 'Survey overview');
   const result = currentPlot ? plotMeasurement(currentPlot) : null;
-  $('map-subtitle').textContent = currentPoint ? coord(currentPoint.lat) + ', ' + coord(currentPoint.lng)
+  $('map-subtitle').textContent = currentPoint?.plantedOn ? treeCaption(currentPoint) : currentPoint ? coord(currentPoint.lat) + ', ' + coord(currentPoint.lng)
     : result?.area ? formatArea(result.area).join(' ') + ' · ' + lengthValue(result.perimeter) + ' perimeter'
     : result?.error ?? (basemaps[activeBasemap]?.name ?? 'No basemap')+' · WGS 84';
   if (state.layers.plots) state.plots.filter(plot => plot.visible).forEach(plot => {
@@ -497,15 +515,16 @@ function renderMap() {
     const color = pinColor(point);
     const number = picked.indexOf(point.id) + 1;
     const isSelected = point.id === selectedPoint || number > 0;
-    const className = 'workspace-pin ' + point.kind + (isHill() && ['M1','M2'].includes(point.id) ? ' house-pin' : '') + (isSelected ? ' selected' : '');
+    const className = 'workspace-pin ' + point.kind + (point.plantedOn ? ' orchard-pin' : '') + (isHill() && ['M1','M2'].includes(point.id) ? ' house-pin' : '') + (isSelected ? ' selected' : '');
     const marker = L.marker(point,{
       icon:L.divIcon({className,html:number ? '<i class="pin-number">'+number+'</i>' : '<i class="pin-dot" style="--pin:'+color+'"></i>',iconSize:[24,24],iconAnchor:[12,12]}),
-      title:point.name, alt:point.name, zIndexOffset:isSelected ? 1000 : 0
+      title:point.plantedOn ? [point.name,treeCaption(point),locationQuality(point)].join(' · ') : point.name,
+      alt:pointLabel(point), zIndexOffset:isSelected ? 1000 : point.plantedOn ? 500 : 0
     }).addTo(pinLayer);
     markerById.set(point.id,marker);
     if (state.layers.labels) {
       const {x,y} = map.latLngToContainerPoint(point);
-      const width = point.name.length * 6.8 + 12;
+      const width = pointLabel(point).length * 6.8 + 12;
       const directions = [
         {direction:'right',offset:[7,0],rect:[x+7,y-9,x+7+width,y+9]},
         {direction:'left',offset:[-7,0],rect:[x-7-width,y-9,x-7,y+9]},
@@ -514,11 +533,12 @@ function renderMap() {
       ];
       const place = directions.find(({rect:[x1,y1,x2,y2]}) => !labels.some(([a,b,c,d]) => x1 < c && x2 > a && y1 < d && y2 > b));
       const label = document.createElement('span');
-      label.textContent = point.name;
+      label.textContent = pointLabel(point);
+      const labelStyle=point.plantedOn ? 'point-label tree-label'+(point.kind==='estimate'?' tree-estimate':'') : 'point-label';
       if (place) {
         labels.push(place.rect);
-        marker.bindTooltip(label,{permanent:true,direction:place.direction,offset:place.offset,className:'point-label'});
-      } else marker.bindTooltip(label,{direction:'top',className:'point-label'});
+        marker.bindTooltip(label,{permanent:true,direction:place.direction,offset:place.offset,className:labelStyle});
+      } else marker.bindTooltip(label,{direction:'top',className:labelStyle});
     }
     marker.on('click', () => {
       if (mode === 'browse') choosePoint(point,false);
@@ -533,7 +553,8 @@ map.on('zoomend',renderMap);
 
 function showPointPopup(point) {
   const panel = document.createElement('div');
-  panel.innerHTML = '<strong>'+escapeHtml(point.name)+'</strong><p class="point-coordinates">'+coord(point.lat)+', '+coord(point.lng)+'</p><div class="button-row"><button class="text-button">Edit point</button><button class="text-button">Copy coordinates</button></div>';
+  const planting=point.plantedOn ? '<div class="tree-detail">'+escapeHtml(treeCaption(point))+'<br>'+escapeHtml(locationQuality(point))+'</div>' : '';
+  panel.innerHTML = '<strong>'+escapeHtml(pointLabel(point))+'</strong>'+planting+'<p class="point-coordinates">'+(point.plantedOn && point.kind==='estimate'?'≈ ':'')+coord(point.lat)+', '+coord(point.lng)+'</p><div class="button-row"><button class="text-button">Edit point</button><button class="text-button">Copy coordinates</button></div>';
   panel.querySelectorAll('button')[0].addEventListener('click',() => openPoint(point));
   panel.querySelectorAll('button')[1].addEventListener('click',async () => {
     try {
@@ -570,10 +591,10 @@ function renderPointList() {
   $('point-filter').value = groups.includes(group) ? group : '';
   $('point-summary').textContent = state.points.length + ' points · ' + state.points.filter(point=>point.kind==='between').length + ' between points';
   $('point-list').innerHTML = state.points.filter(point=>(!$('point-filter').value || point.group === group)
-    && (!search || (point.name+' '+coord(point.lat)+' '+coord(point.lng)).toLowerCase().includes(search))).map(point => {
+    && (!search || (point.name+' '+coord(point.lat)+' '+coord(point.lng)+' '+(point.plantedOn ? treeCaption(point)+' '+point.plantedOn : '')).toLowerCase().includes(search))).map(point => {
     const position = picked.indexOf(point.id) + 1;
     const selection = mode === 'select' ? ' aria-pressed="'+Boolean(position)+'"' : '';
-    return '<div class="point-row'+(point.id===selectedPoint || position?' selected':'')+'"><button class="record-button" data-focus-point="'+escapeHtml(point.id)+'"'+selection+'><span class="swatch" style="--swatch:'+pinColor(point)+'">'+(position || (mode==='select'?'＋':point.kind==='between'?'◇':icon('pin')))+'</span><span><span class="record-title">'+escapeHtml(point.name)+'</span><span class="record-meta">'+coord(point.lat)+', '+coord(point.lng)+'</span></span></button><button class="record-icon" data-edit-point="'+escapeHtml(point.id)+'" title="Edit '+escapeHtml(point.name)+'" aria-label="Edit '+escapeHtml(point.name)+'">'+icon('edit')+'</button></div>';
+    return '<div class="point-row'+(point.id===selectedPoint || position?' selected':'')+'"><button class="record-button" data-focus-point="'+escapeHtml(point.id)+'"'+selection+'><span class="swatch" style="--swatch:'+pinColor(point)+'">'+(position || (mode==='select'?'＋':point.kind==='between'?'◇':icon('pin')))+'</span><span><span class="record-title">'+escapeHtml(pointLabel(point))+'</span><span class="record-meta">'+(point.plantedOn ? escapeHtml(plantingLabel(point,currentLanguage()==='hi')) : coord(point.lat)+', '+coord(point.lng))+'</span></span></button><button class="record-icon" data-edit-point="'+escapeHtml(point.id)+'" title="Edit '+escapeHtml(point.name)+'" aria-label="Edit '+escapeHtml(point.name)+'">'+icon('edit')+'</button></div>';
   }).join('') || '<p class="empty">No matching points.</p>';
 }
 function render() {
@@ -738,6 +759,7 @@ function openPoint(point, supplied = false) {
         <datalist id="plot-names">${state.plots.map(plot=>'<option value="'+escapeHtml(plot.name)+'"></option>').join('')}</datalist>
         <label class="field">Point type<select id="point-kind"><option value="main">Main</option><option value="between">Between</option><option value="estimate">Estimate</option></select></label>
       </div>
+      ${point.plantedOn ? '<label class="field">'+(currentLanguage()==='hi'?'रोपण की तारीख':'Planting date')+'<input type="date" id="planted-on" min="0001-01-01" max="9999-12-31" required value="'+escapeHtml(point.plantedOn)+'"></label><label class="field">'+(currentLanguage()==='hi'?'रोपण पर ऊँचाई (फ़ुट)':'Height at planting (ft)')+'<input type="number" step="any" min="0.01" max="330" required id="plant-height" value="'+point.heightFt+'"></label>' : ''}
       ${safeSource(point.source) ? '<a target="_blank" rel="noopener" href="'+escapeHtml(point.source)+'">Open original Google Maps pin</a>' : ''}
       <p class="form-error" id="point-error" hidden></p>
       <div class="dialog-actions">
@@ -764,6 +786,10 @@ function openPoint(point, supplied = false) {
       return;
     }
     const updated = {...point, name, lat, lng, group:$('point-group').value.trim(),kind:$('point-kind').value};
+    if (point.plantedOn) {
+      updated.plantedOn=$('planted-on').value;
+      updated.heightFt=Number($('plant-height').value);
+    }
     selectedPoint = updated.id;
     selectedPlot = null;
     closeDialog();
@@ -1254,8 +1280,8 @@ function download(name, mime, text) {
   setTimeout(() => URL.revokeObjectURL(url),60000);
 }
 function geoJson() {
-  const features = state.points.map(({id,name,group,kind,source,lat,lng}) => ({
-    type:'Feature',id,geometry:{type:'Point',coordinates:[lng,lat]},properties:{name,group,kind,source}
+  const features = state.points.map(({id,name,group,kind,source,lat,lng,plantedOn,species,heightFt}) => ({
+    type:'Feature',id,geometry:{type:'Point',coordinates:[lng,lat]},properties:{name,group,kind,source,...(plantedOn?{plantedOn,species,height_at_planting_ft:heightFt,height_approximate:true,estimated:kind==='estimate',proposal:false}:{})}
   }));
   for (const plot of state.plots) {
     const points = getVertices(plot);
@@ -1280,8 +1306,9 @@ function csvPoints() {
     return '"'+text.replace(/"/g,'""')+'"';
   };
   const observations = new Map(hillSurvey?.gps.map(([id,lat,lng])=>[id,[coord(lat),coord(lng)]]) ?? []);
-  return ['Point,Latitude,Longitude,Plot,Type,Source'+(isHill()?',Original latitude,Original longitude':''),...state.points.map(point=>[
-    point.name,coord(point.lat),coord(point.lng),point.group,point.kind,point.source,...(isHill() ? observations.get(point.id) ?? ['',''] : [])
+  for (const p of hillSurvey?.plantings ?? []) if (p.source) observations.set(p.id,[p.lat,p.lng]);
+  return ['Point,Latitude,Longitude,Plot,Type,Source'+(isHill()?',Original latitude,Original longitude,Planted on,Approx height at planting (ft)':''),...state.points.map(point=>[
+    point.name,coord(point.lat),coord(point.lng),point.group,point.kind,point.source,...(isHill() ? [...(observations.get(point.id) ?? ['','']),point.plantedOn,point.heightFt] : [])
   ].map(cell).join(','))].join('\r\n');
 }
 function validBissa(value) {
@@ -1297,7 +1324,8 @@ function isWorkspace(data) {
     || key === 'shade' && (data.surveyRevision ?? 0) < 3 && data.layers[key] === undefined)) return false;
   if (data.surveyRevision >= 3 && !data.basemap) return false;
   if (!data.points.every(p=>p && text(p.id) && text(p.name) && text(p.group) && validLatLng(p) &&
-    ['main','between','estimate'].includes(p.kind) && (p.source == null || safeSource(p.source)))) return false;
+    ['main','between','estimate'].includes(p.kind) && (p.source == null || safeSource(p.source)) &&
+    (p.plantedOn == null || isHill() && validPlanting(p)))) return false;
   const ids = new Set(data.points.map(point=>point.id));
   const plotIds = new Set(data.plots.map(plot=>plot?.id));
   if (ids.size !== data.points.length || plotIds.size !== data.plots.length) return false;
@@ -1358,7 +1386,7 @@ $('data-button').onclick = () => {
 };
 
 const hill = setupHillside({
-  map, L, survey:hillSurvey, getState:()=>state, commit, showDialog, closeDialog, notify,
+  map, L, survey:hillSurvey, getState:()=>state, showOrchard, escapeHtml, commit, showDialog, closeDialog, notify,
   browse:()=>setMode('browse'), fit:()=>fit(state.points,22.5)
 });
 function displayLand() {
@@ -1429,6 +1457,7 @@ $('property').onchange = async () => {
   displayLand();
 };
 displayLand();
+if (openOrchard && isHill()) { showOrchard(); hill.orchard3d(); }
 if ((openRelief || openDrops) && isHill()) $('plan-3d').click();
 if (openDrops && isHill() && !$('dialog').open) $('point-drops').click();
 window.addEventListener('online',()=>{ if(sync.pending) void flushShared(); else void refreshShared(); });
