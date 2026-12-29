@@ -1,0 +1,51 @@
+#house-open{border:1px solid #85a18d;background:#e4f0d5;color:#1b3e2d;border-radius:7px;padding:7px 10px;font-weight:800;white-space:nowrap;font-size:.8rem}
+.house-view[hidden],.house-view [hidden]{display:none!important}
+.house-view{position:fixed;inset:0;z-index:3000;color:#edf3e8;font:15px/1.45 system-ui,sans-serif;background:#172722}
+body.house-active{overflow:hidden}
+.house-stage,.house-stage canvas{position:absolute;inset:0;width:100%;height:100%}
+.house-stage canvas{touch-action:none;outline:none;cursor:grab}
+.house-top,.house-controls,.house-panel,.house-tip,.house-status,.house-joystick,.house-crosshair,.house-pins{position:absolute}
+.house-top{top:max(12px,env(safe-area-inset-top));left:12px;right:12px;display:flex;align-items:center;gap:10px;pointer-events:none}
+.house-top>*{pointer-events:auto}
+.house-title{padding:6px 12px;background:#152721e8;border-radius:9px;flex:0 1 auto;min-width:0}
+.house-title strong,.house-title span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.house-title span{font-size:12px;color:#c3d0bd}
+.house-top [data-panel]{margin-left:auto}
+.house-view button,.house-view select{border:1px solid #627d6c;background:#1b3328;color:#f2f5ef;border-radius:8px;padding:9px 11px;font:600 13px system-ui;cursor:pointer}
+.house-view button[aria-pressed=true]{background:#e2edcf;color:#193024;border-color:#e2edcf}
+.house-panel{right:12px;top:68px;width:min(330px,calc(100% - 24px));max-height:calc(100% - 190px);overflow:auto;border:1px solid #688171;border-radius:12px;background:#182c24f5;padding:15px;z-index:2}
+.house-panel h3{margin:0 0 8px;font-size:15px}
+.house-panel h3:not(:first-child){margin-top:15px}
+.house-panel p{margin:4px 0 9px;color:#c6d4c1}
+.house-panel label{display:block}
+.house-panel input[type=range]{display:block;width:100%;margin:4px 0;accent-color:#dcecb3}
+.house-panel input[type=date]{color-scheme:dark;background:#233e31;border:1px solid #627d6c;border-radius:5px;color:#fff;padding:4px}
+.house-panel output{float:right;font-variant-numeric:tabular-nums}
+.house-time{margin-top:10px}
+.house-row,.house-toggles{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.house-toggles label{padding:4px 7px 4px 0;font-size:13px}
+.house-panel ul{margin:.5rem 0;padding-left:20px;font-size:13px}
+.house-panel li+li{margin-top:7px}
+.house-controls{bottom:max(18px,env(safe-area-inset-bottom));right:12px;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px;max-width:calc(100% - 135px)}
+.house-controls select{max-width:130px}
+.house-joystick{left:17px;bottom:max(24px,env(safe-area-inset-bottom));width:101px;aspect-ratio:1;border-radius:50%;border:1px solid #cbd8c3a1;background:#18332881;display:grid;place-items:center;touch-action:none;user-select:none}
+.house-joystick span{display:block;border-radius:50%;width:39px;height:39px;background:#dceac5;border:2px solid #fff9;pointer-events:none}
+.house-joystick small{position:absolute;bottom:6px;color:#f1f8e7;text-shadow:0 1px 3px #000;pointer-events:none}
+.house-tip{bottom:65px;right:13px;padding:3px 7px;border-radius:5px;background:#162921de;font-size:12px;pointer-events:none}
+.house-crosshair{top:50%;left:50%;transform:translate(-50%,-50%);font-size:22px;text-shadow:0 0 4px #000;pointer-events:none}
+.house-status:not(:empty){left:12px;top:72px;background:#632d24;color:#fff;padding:8px;border-radius:7px;max-width:75%}
+.house-pins{inset:0;pointer-events:none}
+.house-view .house-pins button{pointer-events:auto;position:absolute;top:-12px;left:-12px;border:1px solid #fff;background:#a84c33;width:26px;height:26px;border-radius:50%;padding:0;color:#ffdda0}
+.house-view .house-notes{border:1px solid #66796b;border-radius:12px;color:#24332a;background:#f8f5ea;width:min(500px,calc(100% - 22px));max-height:80dvh;padding:16px}
+.house-notes::backdrop{background:#12231cbf}
+.house-note-head{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid #c8cebf;padding-bottom:9px}
+.house-notes article{border-bottom:1px solid #c8cebf;padding:11px 0}
+.house-notes p{white-space:pre-wrap;overflow-wrap:anywhere}
+.house-notes textarea{display:block;width:100%;box-sizing:border-box;margin:5px 0 10px;border:1px solid #8a9b90;border-radius:7px;padding:9px;font:inherit}
+@media(max-width:620px){
+  .house-title strong{font-size:13px}.house-title{min-width:70px;padding-inline:6px}
+  .house-title span{font-size:10px}.house-top{gap:5px}
+  .house-controls{bottom:max(12px,env(safe-area-inset-bottom))}
+  .house-tip{bottom:95px;max-width:47%;text-align:right;font-size:10px}
+  #house-open{padding:5px;font-size:.71rem}
+}

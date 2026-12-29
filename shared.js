@@ -7,7 +7,15 @@ export function setSharedAccess(origin,token) {
 }
 
 export async function sharedRequest(path = '',data,land = 'narayanpur') {
-  const url = new URL('/api/workspace'+path,apiOrigin || window.location.origin);
+  return apiRequest('/api/workspace'+path,data,land);
+}
+
+export function houseRequest(path='',data){
+  return apiRequest('/api/house'+path,data);
+}
+
+async function apiRequest(path,data,land){
+  const url = new URL(path,apiOrigin || window.location.origin);
   if (land === 'ramgarh') url.searchParams.set('land',land);
   const headers = {};
   if (accessToken) headers.Authorization = 'Bearer '+accessToken;

@@ -1462,3 +1462,9 @@ if ((openRelief || openDrops) && isHill()) $('plan-3d').click();
 if (openDrops && isHill() && !$('dialog').open) $('point-drops').click();
 window.addEventListener('online',()=>{ if(sync.pending) void flushShared(); else void refreshShared(); });
 document.addEventListener('visibilitychange',()=>{ if (!document.hidden) void refreshShared(); });
+
+const houseButton=$('house-open');
+houseButton.onclick=async()=>{
+  try { (await import('./house.js')).openHouse(); } catch { notify('The house viewer could not load.'); }
+};
+if (new URLSearchParams(location.search).get('view')==='house') houseButton.click();

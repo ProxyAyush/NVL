@@ -1,0 +1,327 @@
+import {houseRequest} from './shared.js';
+import {rayBox,renderer,sunAt,vector} from './house-render.js';
+
+const markup=`
+  <div class="house-stage">
+    <canvas aria-label="Interactive three-dimensional house" tabindex="0"></canvas>
+    <div class="house-pins"></div><span class="house-crosshair" aria-hidden="true">+</span>
+    <div class="house-top">
+      <button data-close>← Map</button>
+      <div class="house-title"><strong>Ramgarh House</strong><span data-room>Ground floor · North entrance</span></div>
+      <button data-panel aria-expanded="false">Layers &amp; sun</button>
+    </div>
+    <div class="house-panel" hidden>
+      <h3>House layers</h3>
+      <div class="house-row"><button data-build="shell">Shell</button><button data-build="ceiling">False ceilings</button><button data-build="furnished">Furnished</button></div>
+      <div class="house-toggles">
+        <label><input type="checkbox" data-layer="ceiling"> False ceilings</label>
+        <label><input type="checkbox" data-layer="furniture"> Furniture</label>
+        <label><input type="checkbox" data-layer="roof"> Roof</label>
+        <label><input type="checkbox" data-cut> Cutaway</label>
+      </div>
+      <h3>Sunlight · Ramgarh</h3>
+      <label>Date <input data-date type="date"></label>
+      <label class="house-time">Time in IST <output data-time-output></output><input data-time type="range" min="0" max="23.75" step=".25" value="10"></label>
+      <p data-sun></p>
+      <details><summary>Plan dimensions and assumptions</summary><ul data-notes></ul></details>
+    </div>
+    <div class="house-joystick" aria-label="Movement joystick"><span></span><small>Move</small></div>
+    <div class="house-controls">
+      <button data-floor="0">Ground</button><button data-floor="1">First floor</button>
+      <select data-jump aria-label="Go to room"></select>
+      <button data-comments>Comments <span data-count></span></button>
+    </div>
+    <div class="house-tip">Drag to look · Hold to comment · WASD on desktop</div>
+    <div class="house-status" role="status"></div>
+  </div>
+  <dialog class="house-notes">
+    <div class="house-note-head"><strong data-note-heading>Design comments</strong><button data-note-close>Close</button></div>
+    <div data-note-list></div>
+    <form data-note-form hidden>
+      <p data-anchor></p><label>Your comment<textarea required maxlength="2000" rows="4"></textarea></label>
+      <button type="submit">Save comment</button>
+    </form>
+    <p data-note-status role="status"></p>
+  </dialog>`;
+const builds={shell:['structure','roof'],ceiling:['structure','roof','ceiling'],furnished:['structure','roof','ceiling','furniture']};
+const limit=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+const Tau=2*Math.PI;
+let viewer,opening;
+
+export function openHouse(){
+  if(viewer){viewer.show();return;}
+  if(opening)return;
+  const button=document.querySelector('#house-open');
+  button.disabled=true;
+  opening=houseRequest().then(data=>{
+    viewer=createViewer(data);
+    viewer.show();
+  }).catch(error=>{
+    const status=document.querySelector('#toast');
+    if(status){status.textContent=error.message;status.hidden=false;}
+  }).finally(()=>{button.disabled=false;opening=null;});
+}
+
+function createViewer(plan){
+  const overlay=document.createElement('section');
+  overlay.className='house-view';
+  overlay.hidden=true;
+  overlay.setAttribute('aria-label','Ramgarh house walkthrough');
+  overlay.innerHTML=markup;
+  const q=selector=>overlay.querySelector(selector);
+  const each=selector=>Array.from(overlay.querySelectorAll(selector));
+  const canvas=q('canvas'), stage=q('.house-stage'), note=q('.house-notes');
+  const engine=renderer(canvas);
+  document.body.append(overlay);
+  const joystick=q('.house-joystick'), knob=q('.house-joystick span');
+  const keys=new Set();
+  let eye=[18.8,5.35,2],yaw=Math.PI,pitch=0,floor=0,cut=false,build='furnished';
+  let layers=new Set(builds[build]),visible=[],colliders=[],solar,comments=[],anchor,active=false,frame,last=0;
+  let move=null,look=null,joy=[0,0],saving=false,commentEpoch=0;
+  const floors=plan.objects.filter(o=>o.layer==='structure'&&o.max[1]<=o.floor*10+.01&&o.min[1]>=o.floor*10-.26&&o.max[1]-o.min[1]>.1);
+  const date=q('[data-date]');
+  date.value=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  if(!date.value)date.value=new Date().toISOString().slice(0,10);
+  const option=(label,value)=>new Option(label,value);
+  const jump=q('[data-jump]');
+  jump.append(option('Go to room',''));
+  plan.rooms.forEach(r=>jump.append(option((r.floor?'1F · ':'GF · ')+r.name,r.floor+'-'+r.id)));
+  plan.notes.forEach(t=>{const li=document.createElement('li');li.textContent=t;q('[data-notes]').append(li);});
+
+  function lighting(){
+    const hour=Number(q('[data-time]').value);
+    const minutes=Math.round(hour*60);
+    q('[data-time-output]').textContent=String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
+    solar=sunAt(date.value||'2026-12-29',hour,plan.latitude,plan.longitude);
+    q('[data-sun]').textContent=solar.altitude<0?'Sun below horizon':Math.round(solar.azimuth)+'° azimuth · '+solar.altitude.toFixed(1)+'° elevation';
+    engine.lightChanged();
+  }
+  const forward=()=>[Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch)];
+  const inside=(b,x,z,margin=0)=>x>b.min[0]-margin&&x<b.max[0]+margin&&z>b.min[2]-margin&&z<b.max[2]+margin;
+  function geometry(){
+    visible=plan.objects.filter(o=>layers.has(o.layer)&&(!cut||(o.floor<=floor&&o.layer!=='roof'&&!(o.floor===floor&&o.layer==='ceiling'))));
+    colliders=visible.filter(o=>o.solid);
+    engine.geometry(visible);
+    each('[data-build]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.build===build)));
+    each('[data-layer]').forEach(b=>b.checked=layers.has(b.dataset.layer));
+    each('[data-floor]').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.floor===floor)));
+    q('[data-cut]').checked=cut;
+  }
+  function where(){
+    const room=plan.rooms.find(r=>r.floor===floor&&eye[0]>=r.x&&eye[0]<=r.x+r.w&&eye[2]>=r.z&&eye[2]<=r.z+r.d);
+    q('[data-room]').textContent=(floor?'First floor':'Ground floor')+(room?' · '+room.name+' · '+room.label:'');
+  }
+  function spawn(level,room){
+    floor=level;
+    geometry();
+    eye=room?[room.x+room.w*.4,level*10+5.35,room.z+room.d*.35]:[18.5,level*10+5.35,2];
+    if(colliders.some(b=>inside(b,eye[0],eye[2],.48)&&eye[1]-4.9<b.max[1]&&eye[1]+.3>b.min[1])&&room){
+      for(let z=room.z+.7;z<room.z+room.d-.6;z+=.7){
+        const x=room.x+room.w*.45;
+        if(colliders.every(b=>!inside(b,x,z,.48)||eye[1]-4.9>=b.max[1]||eye[1]+.3<=b.min[1])){
+          eye[0]=x;eye[2]=z;break;
+        }
+      }
+    }
+    yaw=Math.PI;pitch=0;
+    geometry();where();
+  }
+  function stepHeight(x,z,foot){
+    if(x>15.1&&x<17.98&&z>=11&&z<=21.1&&foot<6.2)return limit((z-11)/2+.3,0,5);
+    if(x>18.4&&x<21.42&&z>=10.8&&z<=21.1&&foot>3.7)return limit(10-(z-11)/2,5,10);
+    if(x>15&&x<21.45&&z>21&&z<22.45&&foot>3.7&&foot<6.2)return 5;
+    if(x>18.4&&x<21.42&&z>=11&&z<=21.1&&foot<3.7)return 0;
+    const level=foot>7.5?1:0;
+    if(level===0)return 0;
+    return floors.some(o=>o.floor===1&&inside(o,x,z,.04))?10:null;
+  }
+  function advance(dx,dz){
+    for(const [axis,delta] of [[0,dx],[2,dz]]){
+      if(!delta)continue;
+      const dest=[...eye];dest[axis]+=delta;
+      const foot=stepHeight(dest[0],dest[2],eye[1]-5.35);
+      if(foot==null||Math.abs(foot-(eye[1]-5.35))>1.3||dest[0]<-9||dest[0]>38||dest[2]<-12||dest[2]>45)continue;
+      if(colliders.some(b=>foot+.32<b.max[1]&&foot+5.65>b.min[1]&&inside(b,dest[0],dest[2],.52)))continue;
+      eye[axis]=dest[axis];eye[1]=foot+5.35;
+      const next=foot>7.5?1:foot<3?0:floor;
+      if(next!==floor){floor=next;geometry();}
+    }
+  }
+  function tick(now){
+    if(!active)return;
+    const dt=Math.min(.035,(now-last)/1000||0);
+    last=now;
+    const x=joy[0]+Number(keys.has('d'))-Number(keys.has('a'));
+    const z=-joy[1]+Number(keys.has('w')||keys.has('arrowup'))-Number(keys.has('s')||keys.has('arrowdown'));
+    if(keys.has('arrowleft'))yaw=(yaw-dt*1.7)%Tau;
+    if(keys.has('arrowright'))yaw=(yaw+dt*1.7)%Tau;
+    const mag=Math.max(1,Math.hypot(x,z)),speed=6.4*dt/mag;
+    if(x||z){
+      advance((Math.cos(yaw)*x+Math.sin(yaw)*z)*speed,(Math.sin(yaw)*x-Math.cos(yaw)*z)*speed);
+      where();
+    }
+    engine.draw(eye,forward(),solar);
+    for(const button of q('.house-pins').children){
+      const comment=button.comment;
+      const coordinates=engine.project(comment.point);
+      const object=visible.find(o=>o.id===comment.object);
+      const distance=vector.sub(comment.point,eye),range=Math.hypot(...distance);
+      const occluded=coordinates&&range>.2&&visible.some(o=>o.id!==comment.object&&rayBox(eye,vector.unit(distance),o)<range-.16);
+      button.hidden=!coordinates||comment.floor!==floor||(comment.object&&!object)||occluded;
+      if(!button.hidden)button.style.transform='translate('+coordinates[0]+'px,'+coordinates[1]+'px)';
+    }
+    frame=requestAnimationFrame(tick);
+  }
+
+  function pick(clientX,clientY){
+    const rect=canvas.getBoundingClientRect();
+    const f=forward(),r=[Math.cos(yaw),0,Math.sin(yaw)],u=vector.cross(r,f);
+    const x=((clientX-rect.x)/rect.width*2-1)*rect.width/rect.height*Math.tan(37*Math.PI/180);
+    const y=(1-(clientY-rect.y)/rect.height*2)*Math.tan(37*Math.PI/180);
+    const d=vector.unit(vector.add(f,vector.add(vector.scale(r,x),vector.scale(u,y))));
+    let target=null,depth=Infinity;
+    for(const object of visible){
+      const distance=rayBox(eye,d,object);
+      if(distance<depth){depth=distance;target=object;}
+    }
+    anchor={id:crypto.randomUUID(),object:target?.id??null,point:vector.add(eye,vector.scale(d,target?depth:8)),
+      eye:[...eye],angles:[yaw,pitch,0],floor,build,version:plan.version,layers:[...layers]};
+    q('[data-note-heading]').textContent='New design comment';
+    q('[data-anchor]').textContent=(target?.name??'View direction')+' · '+(floor?'First floor':'Ground floor');
+    q('[data-note-list]').replaceChildren();
+    q('[data-note-form]').hidden=false;
+    q('[data-note-status]').textContent='';
+    keys.clear();
+    note.querySelector('textarea').value='';
+    if(!note.open)note.showModal();
+  }
+  function pins(){
+    q('[data-count]').textContent=comments.length?'('+comments.length+')':'';
+    q('.house-pins').replaceChildren(...comments.slice(0,50).map(c=>{
+      const button=document.createElement('button');
+      button.type='button';button.textContent='●';button.title=c.text;button.comment=c;button.hidden=true;
+      button.setAttribute('aria-label','Open design comment');
+      button.onclick=()=>list(c.id);
+      return button;
+    }));
+  }
+  async function refresh(){
+    const epoch=++commentEpoch;
+    try{
+      const data=await houseRequest('/comments');
+      if(epoch===commentEpoch){comments=data.comments;pins();if(note.open&&q('[data-note-form]').hidden)list();}
+    }catch(error){if(epoch===commentEpoch)q('.house-status').textContent=error.message;}
+  }
+  function list(selected){
+    anchor=null;
+    q('[data-note-heading]').textContent='Saved design comments';
+    q('[data-note-form]').hidden=true;
+    q('[data-note-status]').textContent='';
+    const items=selected?comments.filter(c=>c.id===selected):comments;
+    const container=q('[data-note-list]');
+    container.replaceChildren();
+    if(!items.length)container.textContent='No saved comments yet. Hold over a surface to add one.';
+    for(const c of items){
+      const entry=document.createElement('article');
+      const heading=document.createElement('strong'),text=document.createElement('p'),go=document.createElement('button');
+      heading.textContent=(plan.objects.find(o=>o.id===c.object)?.name??'View direction')+' · '+(c.floor?'First floor':'Ground floor');
+      text.textContent=c.text;
+      go.textContent='Go to saved view';
+      go.onclick=()=>{
+        floor=c.floor;eye=[...c.eye];[yaw,pitch]=c.angles;
+        layers=new Set(c.layers);build=c.build;cut=false;geometry();where();note.close();
+      };
+      entry.append(heading,text,go);
+      container.append(entry);
+    }
+    if(!note.open)note.showModal();
+  }
+
+  q('[data-note-form]').onsubmit=async event=>{
+    event.preventDefault();
+    if(saving||!anchor)return;
+    const form=event.currentTarget,button=form.querySelector('button'),text=form.querySelector('textarea');
+    if(!text.value.trim())return;
+    saving=true;button.disabled=true;
+    q('[data-note-status]').textContent='Saving…';
+    try{
+      const result=await houseRequest('/comments',{...anchor,text:text.value});
+      ++commentEpoch;
+      comments=[result.comment,...comments.filter(c=>c.id!==result.comment.id)];
+      pins();list(result.comment.id);
+      q('[data-note-status]').textContent='Saved to Y-Lands.';
+    }catch(error){q('[data-note-status]').textContent=error.message;}
+    finally{saving=false;button.disabled=false;}
+  };
+  q('[data-note-close]').onclick=()=>{if(!saving)note.close();};
+  note.addEventListener('cancel',event=>{if(saving)event.preventDefault();});
+  q('[data-comments]').onclick=()=>{list();refresh();};
+  q('[data-panel]').onclick=event=>{
+    const panel=q('.house-panel');
+    panel.hidden=!panel.hidden;
+    event.currentTarget.setAttribute('aria-expanded',String(!panel.hidden));
+  };
+  each('[data-build]').forEach(button=>button.onclick=()=>{build=button.dataset.build;layers=new Set(builds[build]);geometry();});
+  each('[data-layer]').forEach(input=>input.onchange=()=>{
+    if(input.checked)layers.add(input.dataset.layer);else layers.delete(input.dataset.layer);
+    build='custom';geometry();
+  });
+  each('[data-floor]').forEach(button=>button.onclick=()=>spawn(+button.dataset.floor));
+  jump.onchange=()=>{const room=plan.rooms.find(r=>r.floor+'-'+r.id===jump.value);if(room)spawn(room.floor,room);jump.value='';};
+  q('[data-cut]').onchange=event=>{cut=event.target.checked;geometry();};
+  date.onchange=lighting;
+  q('[data-time]').oninput=lighting;
+  function moveKnob(e){
+    const box=joystick.getBoundingClientRect(),r=box.width*.37;
+    const x=(e.clientX-box.left-box.width/2)/r,y=(e.clientY-box.top-box.height/2)/r;
+    const magnitude=Math.max(1,Math.hypot(x,y));joy=[x/magnitude,y/magnitude];
+    knob.style.transform='translate('+joy[0]*r+'px,'+joy[1]*r+'px)';
+  }
+  joystick.onpointerdown=e=>{e.preventDefault();move=e.pointerId;joystick.setPointerCapture(move);moveKnob(e);};
+  joystick.onpointermove=e=>{if(e.pointerId===move)moveKnob(e);};
+  joystick.onlostpointercapture=()=>{move=null;joy=[0,0];knob.style.transform='';};
+  canvas.onpointerdown=e=>{
+    if(look||e.button!==0)return;
+    canvas.setPointerCapture(e.pointerId);
+    look={id:e.pointerId,x:e.clientX,y:e.clientY,timer:setTimeout(()=>{
+      if(!look)return;
+      if(canvas.hasPointerCapture(look.id))canvas.releasePointerCapture(look.id);
+      pick(e.clientX,e.clientY);
+    },550)};
+  };
+  canvas.onpointermove=e=>{
+    if(look?.id!==e.pointerId)return;
+    const dx=e.clientX-look.x,dy=e.clientY-look.y;
+    if(look.timer&&Math.hypot(dx,dy)<6)return;
+    clearTimeout(look.timer);look.timer=null;look.x=e.clientX;look.y=e.clientY;
+    yaw=(yaw+dx*.0048)%Tau;pitch=limit(pitch-dy*.0048,-1.48,1.48);
+  };
+  canvas.onlostpointercapture=()=>{if(look)clearTimeout(look.timer);look=null;};
+  canvas.oncontextmenu=e=>{e.preventDefault();if(!note.open){if(look)clearTimeout(look.timer);pick(e.clientX,e.clientY);}};
+  function keyboard(e){
+    if(!active||note.open||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;
+    const key=e.key.toLowerCase();
+    if(e.type==='keydown'&&key==='c'){
+      const b=canvas.getBoundingClientRect();pick(b.x+b.width/2,b.y+b.height/2);
+      return;
+    }
+    if(!['a','d','s','w','arrowup','arrowdown','arrowleft','arrowright'].includes(key))return;
+    e.preventDefault();
+    if(e.type==='keydown')keys.add(key);else keys.delete(key);
+  }
+  window.addEventListener('keydown',keyboard);
+  window.addEventListener('keyup',keyboard);
+  window.addEventListener('blur',()=>keys.clear());
+  note.addEventListener('close',()=>{keys.clear();canvas.focus();});
+  q('[data-close]').onclick=()=>{
+    active=false;cancelAnimationFrame(frame);overlay.hidden=true;
+    document.body.classList.remove('house-active');keys.clear();
+    document.querySelector('#house-open').focus();
+  };
+  lighting();geometry();where();
+  return {show(){
+    if(active)return;
+    active=true;overlay.hidden=false;document.body.classList.add('house-active');
+    last=performance.now();canvas.focus();frame=requestAnimationFrame(tick);refresh();
+  }};
+}
