@@ -1,3 +1,4 @@
+import {scenery,groundAt} from './house-site.js';
 import {houseRequest} from './shared.js';
 import {rayBox,renderer,sunAt,vector} from './house-render.js';
 
@@ -8,7 +9,7 @@ const markup=`
     <div class="house-top">
       <button data-close>← Map</button>
       <div class="house-title"><strong>Ramgarh House</strong><span data-room>Ground floor · North entrance</span></div>
-      <button data-panel aria-expanded="false">Layers &amp; sun</button>
+      <button data-panel aria-expanded="false">Layers, sun &amp; lights</button>
     </div>
     <div class="house-panel" hidden>
       <h3>House layers</h3>
@@ -17,21 +18,26 @@ const markup=`
         <label><input type="checkbox" data-layer="ceiling"> False ceilings</label>
         <label><input type="checkbox" data-layer="furniture"> Furniture</label>
         <label><input type="checkbox" data-layer="roof"> Roof</label>
+        <label><input type="checkbox" data-layer="plumbing"> Bathroom fittings</label>
+        <label><input type="checkbox" data-layer="electrical"> Lights and switches</label>
         <label><input type="checkbox" data-cut> Cutaway</label>
       </div>
       <h3>Sunlight · Ramgarh</h3>
       <label>Date <input data-date type="date"></label>
       <label class="house-time">Time in IST <output data-time-output></output><input data-time type="range" min="0" max="23.75" step=".25" value="10"></label>
       <p data-sun></p>
+      <div class="house-row"><button data-look-sun>Look toward sun</button><button data-garden>Garden</button><button data-hillside>Hillside view</button></div>
+      <details><summary>Room lights</summary><div class="house-light-list" data-lights></div></details>
+      <details><summary>Satellite reference</summary><div class="house-satellite"><img loading="lazy" alt="Satellite imagery uphill of the Ramgarh house site" src="https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/18/108625/188996"><img loading="lazy" alt="Satellite imagery of the house site and slopes below it" src="https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/18/108626/188996"><span aria-hidden="true">●</span></div><small>Approximate location · Esri World Imagery</small></details>
       <details><summary>Plan dimensions and assumptions</summary><ul data-notes></ul></details>
     </div>
     <div class="house-joystick" aria-label="Movement joystick"><span></span><small>Move</small></div>
     <div class="house-controls">
-      <button data-floor="0">Ground</button><button data-floor="1">First floor</button>
+      <button data-floor="0">Ground</button><button data-floor="1">First floor</button><button data-garden>Garden</button>
       <select data-jump aria-label="Go to room"></select>
       <button data-comments>Comments <span data-count></span></button>
     </div>
-    <div class="house-tip">Drag to look · Hold to comment · WASD on desktop</div>
+    <div class="house-tip">Tap a switch · Hold to comment · WASD on desktop</div>
     <div class="house-status" role="status"></div>
   </div>
   <dialog class="house-notes">
@@ -43,7 +49,7 @@ const markup=`
     </form>
     <p data-note-status role="status"></p>
   </dialog>`;
-const builds={shell:['structure','roof'],ceiling:['structure','roof','ceiling'],furnished:['structure','roof','ceiling','furniture']};
+const builds={shell:['structure','roof','electrical'],ceiling:['structure','roof','ceiling','electrical','plumbing'],furnished:['structure','roof','ceiling','furniture','electrical','plumbing']};
 const limit=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
 const Tau=2*Math.PI;
 let viewer,opening;
@@ -71,15 +77,28 @@ function createViewer(plan){
   const q=selector=>overlay.querySelector(selector);
   const each=selector=>Array.from(overlay.querySelectorAll(selector));
   const canvas=q('canvas'), stage=q('.house-stage'), note=q('.house-notes');
-  const engine=renderer(canvas);
+  const engine=renderer(canvas,scenery(plan.terrain,vector));
   document.body.append(overlay);
   const joystick=q('.house-joystick'), knob=q('.house-joystick span');
   const keys=new Set();
   let eye=[18.8,5.35,2],yaw=Math.PI,pitch=0,floor=0,cut=false,build='furnished';
   let layers=new Set(builds[build]),visible=[],colliders=[],solar,comments=[],anchor,active=false,frame,last=0;
+  let lights=new Set(),overlook=false,mode='house';
+  const circuits=plan.circuits??[];
+  let stored=[];
+  try{stored=JSON.parse(localStorage.getItem('ramgarh-house-lights')||'[]');}catch{}
+  if(Array.isArray(stored))lights=new Set(stored.filter(id=>circuits.some(c=>c.id===id)));
   let move=null,look=null,joy=[0,0],saving=false,commentEpoch=0;
   const floors=plan.objects.filter(o=>o.layer==='structure'&&o.max[1]<=o.floor*10+.01&&o.min[1]>=o.floor*10-.26&&o.max[1]-o.min[1]>.1);
+  const steps=plan.objects.filter(o=>o.walkable);
   const date=q('[data-date]');
+  for(const circuit of circuits){
+    const button=document.createElement('button');
+    button.dataset.circuit=circuit.id;
+    button.textContent=(circuit.id.startsWith('1-')?'First · ':'Ground · ')+circuit.name;
+    button.onclick=()=>toggleLight(circuit.id);
+    q('[data-lights]').append(button);
+  }
   date.value=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   if(!date.value)date.value=new Date().toISOString().slice(0,10);
   const option=(label,value)=>new Option(label,value);
@@ -101,18 +120,30 @@ function createViewer(plan){
   function geometry(){
     visible=plan.objects.filter(o=>layers.has(o.layer)&&(!cut||(o.floor<=floor&&o.layer!=='roof'&&!(o.floor===floor&&o.layer==='ceiling'))));
     colliders=visible.filter(o=>o.solid);
-    engine.geometry(visible);
+    engine.geometry(visible.map(o=>{
+      if(o.fixtureFor && lights.has(o.fixtureFor))return {...o,glow:true};
+      if(o.switchFor && o.id.endsWith('-rocker') && lights.has(o.switchFor))return {...o,color:'#c7ec92'};
+      return o;
+    }),layers.has('electrical')?circuits.filter(c=>lights.has(c.id)&&(!cut||Number(c.id[0])<=floor)):[]);
+    each('[data-circuit]').forEach(b=>b.setAttribute('aria-pressed',String(lights.has(b.dataset.circuit))));
     each('[data-build]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.build===build)));
     each('[data-layer]').forEach(b=>b.checked=layers.has(b.dataset.layer));
     each('[data-floor]').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.floor===floor)));
     q('[data-cut]').checked=cut;
   }
+  function toggleLight(id){
+    if(lights.has(id))lights.delete(id);else lights.add(id);
+    try{localStorage.setItem('ramgarh-house-lights',JSON.stringify([...lights]));}catch{}
+    geometry();
+  }
   function where(){
+    if(mode==='garden'){q('[data-room]').textContent='Garden · south-facing hillside';return;}
+    if(mode==='overlook'){q('[data-room]').textContent='Outside view · hillside and house';return;}
     const room=plan.rooms.find(r=>r.floor===floor&&eye[0]>=r.x&&eye[0]<=r.x+r.w&&eye[2]>=r.z&&eye[2]<=r.z+r.d);
     q('[data-room]').textContent=(floor?'First floor':'Ground floor')+(room?' · '+room.name+' · '+room.label:'');
   }
   function spawn(level,room){
-    floor=level;
+    floor=level;overlook=false;mode='house';
     geometry();
     eye=room?[room.x+room.w*.4,level*10+5.35,room.z+room.d*.35]:[18.5,level*10+5.35,2];
     if(colliders.some(b=>inside(b,eye[0],eye[2],.48)&&eye[1]-4.9<b.max[1]&&eye[1]+.3>b.min[1])&&room){
@@ -132,15 +163,24 @@ function createViewer(plan){
     if(x>15&&x<21.45&&z>21&&z<22.45&&foot>3.7&&foot<6.2)return 5;
     if(x>18.4&&x<21.42&&z>=11&&z<=21.1&&foot<3.7)return 0;
     const level=foot>7.5?1:0;
-    if(level===0)return 0;
+    if(level===0){
+      const stair=steps.find(o=>inside(o,x,z,.003));
+      if(stair)return stair.max[1];
+      if(floors.some(o=>o.floor===0&&o.id!=='0-site'&&inside(o,x,z,.035)))return 0;
+      return groundAt(plan.terrain,x,z);
+    }
     return floors.some(o=>o.floor===1&&inside(o,x,z,.04))?10:null;
   }
   function advance(dx,dz){
+    if(overlook){
+      overlook=false;mode='garden';
+      eye[1]=groundAt(plan.terrain,eye[0],eye[2])+5.35;
+    }
     for(const [axis,delta] of [[0,dx],[2,dz]]){
       if(!delta)continue;
       const dest=[...eye];dest[axis]+=delta;
       const foot=stepHeight(dest[0],dest[2],eye[1]-5.35);
-      if(foot==null||Math.abs(foot-(eye[1]-5.35))>1.3||dest[0]<-9||dest[0]>38||dest[2]<-12||dest[2]>45)continue;
+      if(foot==null||Math.abs(foot-(eye[1]-5.35))>1.4||dest[0]<-6||dest[0]>39.9||dest[2]<-14||dest[2]>124)continue;
       if(colliders.some(b=>foot+.32<b.max[1]&&foot+5.65>b.min[1]&&inside(b,dest[0],dest[2],.52)))continue;
       eye[axis]=dest[axis];eye[1]=foot+5.35;
       const next=foot>7.5?1:foot<3?0:floor;
@@ -173,7 +213,7 @@ function createViewer(plan){
     frame=requestAnimationFrame(tick);
   }
 
-  function pick(clientX,clientY){
+  function aim(clientX,clientY){
     const rect=canvas.getBoundingClientRect();
     const f=forward(),r=[Math.cos(yaw),0,Math.sin(yaw)],u=vector.cross(r,f);
     const x=((clientX-rect.x)/rect.width*2-1)*rect.width/rect.height*Math.tan(37*Math.PI/180);
@@ -184,8 +224,12 @@ function createViewer(plan){
       const distance=rayBox(eye,d,object);
       if(distance<depth){depth=distance;target=object;}
     }
+    return {target,depth,d};
+  }
+  function pick(clientX,clientY){
+    const {target,depth,d}=aim(clientX,clientY);
     anchor={id:crypto.randomUUID(),object:target?.id??null,point:vector.add(eye,vector.scale(d,target?depth:8)),
-      eye:[...eye],angles:[yaw,pitch,0],floor,build,version:plan.version,layers:[...layers]};
+      eye:[...eye],angles:[yaw,pitch,0],floor,build,version:plan.version,layers:[...layers],lights:[...lights]};
     q('[data-note-heading]').textContent='New design comment';
     q('[data-anchor]').textContent=(target?.name??'View direction')+' · '+(floor?'First floor':'Ground floor');
     q('[data-note-list]').replaceChildren();
@@ -228,7 +272,8 @@ function createViewer(plan){
       text.textContent=c.text;
       go.textContent='Go to saved view';
       go.onclick=()=>{
-        floor=c.floor;eye=[...c.eye];[yaw,pitch]=c.angles;
+        floor=c.floor;eye=[...c.eye];[yaw,pitch]=c.angles;overlook=false;mode='house';
+        if(Array.isArray(c.lights))lights=new Set(c.lights);
         layers=new Set(c.layers);build=c.build;cut=false;geometry();where();note.close();
       };
       entry.append(heading,text,go);
@@ -268,6 +313,23 @@ function createViewer(plan){
   });
   each('[data-floor]').forEach(button=>button.onclick=()=>spawn(+button.dataset.floor));
   jump.onchange=()=>{const room=plan.rooms.find(r=>r.floor+'-'+r.id===jump.value);if(room)spawn(room.floor,room);jump.value='';};
+  function face(point){
+    const [x,y,z]=vector.unit(vector.sub(point,eye));
+    yaw=Math.atan2(x,-z);pitch=limit(Math.asin(y),-1.48,1.48);
+  }
+  each('[data-garden]').forEach(button=>button.onclick=()=>{
+    floor=0;mode='garden';overlook=false;
+    eye=[-2.5,groundAt(plan.terrain,-2.5,48)+5.35,48];
+    face([10,eye[1]-5,119]);geometry();where();
+  });
+  q('[data-hillside]').onclick=()=>{
+    floor=0;mode='overlook';overlook=true;
+    eye=[38,25,66];face([13,3,13]);geometry();where();
+  };
+  q('[data-look-sun]').onclick=()=>{
+    const [x,y,z]=solar.direction;
+    yaw=Math.atan2(x,-z);pitch=limit(Math.asin(y),-1.48,1.48);
+  };
   q('[data-cut]').onchange=event=>{cut=event.target.checked;geometry();};
   date.onchange=lighting;
   q('[data-time]').oninput=lighting;
@@ -296,12 +358,23 @@ function createViewer(plan){
     clearTimeout(look.timer);look.timer=null;look.x=e.clientX;look.y=e.clientY;
     yaw=(yaw+dx*.0048)%Tau;pitch=limit(pitch-dy*.0048,-1.48,1.48);
   };
+  canvas.onpointerup=e=>{
+    if(look?.id!==e.pointerId||!look.timer)return;
+    clearTimeout(look.timer);
+    const hit=aim(e.clientX,e.clientY);
+    if(hit.target?.switchFor&&hit.depth<=12)toggleLight(hit.target.switchFor);
+  };
   canvas.onlostpointercapture=()=>{if(look)clearTimeout(look.timer);look=null;};
   canvas.oncontextmenu=e=>{e.preventDefault();if(!note.open){if(look)clearTimeout(look.timer);pick(e.clientX,e.clientY);}};
   function keyboard(e){
     if(!active||note.open||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;
     const key=e.key.toLowerCase();
-    if(e.type==='keydown'&&key==='c'){
+    if(e.type==='keydown'&&(key==='e'||key==='c')){
+      if(key==='e'){
+        const b=canvas.getBoundingClientRect(),hit=aim(b.x+b.width/2,b.y+b.height/2);
+        if(hit.target?.switchFor&&hit.depth<=12)toggleLight(hit.target.switchFor);
+        return;
+      }
       const b=canvas.getBoundingClientRect();pick(b.x+b.width/2,b.y+b.height/2);
       return;
     }

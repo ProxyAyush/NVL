@@ -49,3 +49,10 @@ body.house-active{overflow:hidden}
   .house-tip{bottom:95px;max-width:47%;text-align:right;font-size:10px}
   #house-open{padding:5px;font-size:.71rem}
 }
+.house-light-list{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:8px 0}
+.house-light-list button{text-align:left;font-size:12px}
+.house-satellite{position:relative;display:grid;grid-template-rows:1fr 1fr;width:min(100%,245px);aspect-ratio:1;overflow:hidden;margin:8px 0;border:1px solid #91a192}
+.house-satellite img{width:100%;height:100%;object-fit:none;object-position:50% 100%;min-height:0}
+.house-satellite img:nth-child(2){object-position:50% 0}
+.house-satellite span{position:absolute;top:50%;left:50%;color:#ffe377;text-shadow:0 1px 3px #000;transform:translate(-50%,-50%)}
+.house-panel details+details{margin-top:7px}
