@@ -24,16 +24,16 @@ const markup=`
       </div>
       <h3>Sunlight · Ramgarh</h3>
       <label>Date <input data-date type="date"></label>
-      <label class="house-time">Time in IST <output data-time-output></output><input data-time type="range" min="0" max="23.75" step=".25" value="10"></label>
+      <label class="house-time">Time in IST <output data-time-output></output><input data-time type="range" min="0" max="23.75" step=".25" value="16"></label>
       <p data-sun></p>
-      <div class="house-row"><button data-look-sun>Look toward sun</button><button data-garden>Garden</button><button data-hillside>Hillside view</button></div>
+      <div class="house-row"><button data-look-sun>Look toward sun</button><button data-garden>Garden</button><button data-hillside>Rear view</button></div>
       <details><summary>Room lights</summary><div class="house-light-list" data-lights></div></details>
       <details><summary>Satellite reference</summary><div class="house-satellite"><img loading="lazy" alt="Satellite imagery uphill of the Ramgarh house site" src="https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/18/108625/188996"><img loading="lazy" alt="Satellite imagery of the house site and slopes below it" src="https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/18/108626/188996"><span aria-hidden="true">●</span></div><small>Approximate location · Esri World Imagery</small></details>
       <details><summary>Plan dimensions and assumptions</summary><ul data-notes></ul></details>
     </div>
     <div class="house-joystick" aria-label="Movement joystick"><span></span><small>Move</small></div>
     <div class="house-controls">
-      <button data-floor="0">Ground</button><button data-floor="1">First floor</button><button data-garden>Garden</button>
+      <button data-rear>Rear view</button><button data-floor="1">First · road</button><button data-floor="0">Ground</button><button data-floor="-1">Sub-level</button><button data-garden>Garden</button>
       <select data-jump aria-label="Go to room"></select>
       <button data-comments>Comments <span data-count></span></button>
     </div>
@@ -51,6 +51,7 @@ const markup=`
   </dialog>`;
 const builds={shell:['structure','roof','electrical'],ceiling:['structure','roof','ceiling','electrical','plumbing'],furnished:['structure','roof','ceiling','furniture','electrical','plumbing']};
 const limit=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+const levelName=f=>f===1?'First floor':f===0?'Ground floor':'Sub-level';
 const Tau=2*Math.PI;
 let viewer,opening;
 
@@ -88,6 +89,8 @@ function createViewer(plan){
   let stored=[];
   try{stored=JSON.parse(localStorage.getItem('ramgarh-house-lights')||'[]');}catch{}
   if(Array.isArray(stored))lights=new Set(stored.filter(id=>circuits.some(c=>c.id===id)));
+  if(!localStorageSafe())lights=new Set(circuits.map(c=>c.id));
+  function localStorageSafe(){try{return localStorage.getItem('ramgarh-house-lights')}catch{return null}}
   let move=null,look=null,joy=[0,0],saving=false,commentEpoch=0;
   const floors=plan.objects.filter(o=>o.layer==='structure'&&o.max[1]<=o.floor*10+.01&&o.min[1]>=o.floor*10-.26&&o.max[1]-o.min[1]>.1);
   const steps=plan.objects.filter(o=>o.walkable);
@@ -95,7 +98,7 @@ function createViewer(plan){
   for(const circuit of circuits){
     const button=document.createElement('button');
     button.dataset.circuit=circuit.id;
-    button.textContent=(circuit.id.startsWith('1-')?'First · ':'Ground · ')+circuit.name;
+    button.textContent=levelName(Math.round(circuit.position[1]/10-.872))+' · '+circuit.name;
     button.onclick=()=>toggleLight(circuit.id);
     q('[data-lights]').append(button);
   }
@@ -104,7 +107,7 @@ function createViewer(plan){
   const option=(label,value)=>new Option(label,value);
   const jump=q('[data-jump]');
   jump.append(option('Go to room',''));
-  plan.rooms.forEach(r=>jump.append(option((r.floor?'1F · ':'GF · ')+r.name,r.floor+'-'+r.id)));
+  plan.rooms.forEach(r=>jump.append(option(levelName(r.floor)+' · '+r.name,r.floor+'-'+r.id)));
   plan.notes.forEach(t=>{const li=document.createElement('li');li.textContent=t;q('[data-notes]').append(li);});
 
   function lighting(){
@@ -124,7 +127,7 @@ function createViewer(plan){
       if(o.fixtureFor && lights.has(o.fixtureFor))return {...o,glow:true};
       if(o.switchFor && o.id.endsWith('-rocker') && lights.has(o.switchFor))return {...o,color:'#c7ec92'};
       return o;
-    }),layers.has('electrical')?circuits.filter(c=>lights.has(c.id)&&(!cut||Number(c.id[0])<=floor)):[]);
+    }),layers.has('electrical')?circuits.filter(c=>lights.has(c.id)&&(!cut||c.position[1]<floor*10+10)):[]);
     each('[data-circuit]').forEach(b=>b.setAttribute('aria-pressed',String(lights.has(b.dataset.circuit))));
     each('[data-build]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.build===build)));
     each('[data-layer]').forEach(b=>b.checked=layers.has(b.dataset.layer));
@@ -140,12 +143,12 @@ function createViewer(plan){
     if(mode==='garden'){q('[data-room]').textContent='Garden · south-facing hillside';return;}
     if(mode==='overlook'){q('[data-room]').textContent='Outside view · hillside and house';return;}
     const room=plan.rooms.find(r=>r.floor===floor&&eye[0]>=r.x&&eye[0]<=r.x+r.w&&eye[2]>=r.z&&eye[2]<=r.z+r.d);
-    q('[data-room]').textContent=(floor?'First floor':'Ground floor')+(room?' · '+room.name+' · '+room.label:'');
+    q('[data-room]').textContent=levelName(floor)+(room?' · '+room.name+' · '+room.label:'');
   }
   function spawn(level,room){
     floor=level;overlook=false;mode='house';
     geometry();
-    eye=room?[room.x+room.w*.4,level*10+5.35,room.z+room.d*.35]:[18.5,level*10+5.35,2];
+    eye=room?[room.x+room.w*.4,level*10+5.35,room.z+room.d*.35]:level===-1?[22,-4.65,40]:[18.8,level*10+5.35,7];
     if(colliders.some(b=>inside(b,eye[0],eye[2],.48)&&eye[1]-4.9<b.max[1]&&eye[1]+.3>b.min[1])&&room){
       for(let z=room.z+.7;z<room.z+room.d-.6;z+=.7){
         const x=room.x+room.w*.45;
@@ -158,23 +161,23 @@ function createViewer(plan){
     geometry();where();
   }
   function stepHeight(x,z,foot){
-    if(x>15.1&&x<17.98&&z>=11&&z<=21.1&&foot<6.2)return limit((z-11)/2+.3,0,5);
-    if(x>18.4&&x<21.42&&z>=10.8&&z<=21.1&&foot>3.7)return limit(10-(z-11)/2,5,10);
-    if(x>15&&x<21.45&&z>21&&z<22.45&&foot>3.7&&foot<6.2)return 5;
-    if(x>18.4&&x<21.42&&z>=11&&z<=21.1&&foot<3.7)return 0;
-    const level=foot>7.5?1:0;
-    if(level===0){
-      const stair=steps.find(o=>inside(o,x,z,.003));
-      if(stair)return stair.max[1];
-      if(floors.some(o=>o.floor===0&&o.id!=='0-site'&&inside(o,x,z,.035)))return 0;
-      return groundAt(plan.terrain,x,z);
+    if(x>15&&x<18.1&&z>=11&&z<19&&foot<6.2)return (Math.floor(z-11)+1)*.625;
+    if(x>18.25&&x<21.5&&z>=11&&z<19&&foot>3.7)return 10-Math.floor(z-11)*.625;
+    if(x>15&&x<21.5&&z>=19&&z<20.5&&foot>3.6&&foot<6.6)return 5;
+    if(x>30.4&&Math.hypot(x-33.5,z-39.3)<=3.16&&foot>=-1){
+      const h=(Math.atan2(z-39.3,x-33.5)+Math.PI)*5/Math.PI;
+      return [h,h-10,h+10].map(v=>limit(v,0,10)).sort((a,b)=>Math.abs(a-foot)-Math.abs(b-foot))[0];
     }
-    return floors.some(o=>o.floor===1&&inside(o,x,z,.04))?10:null;
+    const stair=steps.find(o=>inside(o,x,z,.003));
+    if(stair)return stair.max[1];
+    for(const o of floors)if(Math.abs(o.max[1]-foot)<1.4&&inside(o,x,z,.035))return o.max[1];
+    if(z<0&&z>=-15&&foot>8)return 10;
+    return groundAt(plan.terrain,x,z);
   }
   function advance(dx,dz){
     if(overlook){
       overlook=false;mode='garden';
-      eye[1]=groundAt(plan.terrain,eye[0],eye[2])+5.35;
+      eye=[16,-4.65,44];face([16,4,36]);
     }
     for(const [axis,delta] of [[0,dx],[2,dz]]){
       if(!delta)continue;
@@ -183,7 +186,8 @@ function createViewer(plan){
       if(foot==null||Math.abs(foot-(eye[1]-5.35))>1.4||dest[0]<-6||dest[0]>39.9||dest[2]<-14||dest[2]>124)continue;
       if(colliders.some(b=>foot+.32<b.max[1]&&foot+5.65>b.min[1]&&inside(b,dest[0],dest[2],.52)))continue;
       eye[axis]=dest[axis];eye[1]=foot+5.35;
-      const next=foot>7.5?1:foot<3?0:floor;
+      const next=foot>7.5?1:foot< -5?-1:foot<3?0:floor;
+      mode=dest[2]>42.6?'garden':'house';
       if(next!==floor){floor=next;geometry();}
     }
   }
@@ -231,7 +235,7 @@ function createViewer(plan){
     anchor={id:crypto.randomUUID(),object:target?.id??null,point:vector.add(eye,vector.scale(d,target?depth:8)),
       eye:[...eye],angles:[yaw,pitch,0],floor,build,version:plan.version,layers:[...layers],lights:[...lights]};
     q('[data-note-heading]').textContent='New design comment';
-    q('[data-anchor]').textContent=(target?.name??'View direction')+' · '+(floor?'First floor':'Ground floor');
+    q('[data-anchor]').textContent=(target?.name??'View direction')+' · '+levelName(floor);
     q('[data-note-list]').replaceChildren();
     q('[data-note-form]').hidden=false;
     q('[data-note-status]').textContent='';
@@ -253,7 +257,14 @@ function createViewer(plan){
     const epoch=++commentEpoch;
     try{
       const data=await houseRequest('/comments');
-      if(epoch===commentEpoch){comments=data.comments;pins();if(note.open&&q('[data-note-form]').hidden)list();}
+      if(epoch===commentEpoch){comments=data.comments.map(c=>{
+        if(c.version!==1)return c;
+        const shift=c.object==='0-half-landing'?0:1-2*c.floor;
+        const object=c.object?.replace(/^[01]-/,(c.floor+shift)+'-')??null;
+        const target=plan.objects.find(o=>o.id===object);
+        const point=target?vector.scale(vector.add(target.min,target.max),.5):vector.add(c.point,[0,shift*10,0]);
+        return {...c,object,point,floor:c.floor+shift,eye:vector.add(c.eye,[0,shift*10,0]),lights:null};
+      });pins();if(note.open&&q('[data-note-form]').hidden)list();}
     }catch(error){if(epoch===commentEpoch)q('.house-status').textContent=error.message;}
   }
   function list(selected){
@@ -268,11 +279,12 @@ function createViewer(plan){
     for(const c of items){
       const entry=document.createElement('article');
       const heading=document.createElement('strong'),text=document.createElement('p'),go=document.createElement('button');
-      heading.textContent=(plan.objects.find(o=>o.id===c.object)?.name??'View direction')+' · '+(c.floor?'First floor':'Ground floor');
+      heading.textContent=(plan.objects.find(o=>o.id===c.object)?.name??'View direction')+' · '+levelName(c.floor);
       text.textContent=c.text;
-      go.textContent='Go to saved view';
+      go.textContent=c.version===1?'Review revised location':'Go to saved view';
       go.onclick=()=>{
         floor=c.floor;eye=[...c.eye];[yaw,pitch]=c.angles;overlook=false;mode='house';
+        if(c.version===1)face(c.point);
         if(Array.isArray(c.lights))lights=new Set(c.lights);
         layers=new Set(c.layers);build=c.build;cut=false;geometry();where();note.close();
       };
@@ -318,13 +330,14 @@ function createViewer(plan){
     yaw=Math.atan2(x,-z);pitch=limit(Math.asin(y),-1.48,1.48);
   }
   each('[data-garden]').forEach(button=>button.onclick=()=>{
-    floor=0;mode='garden';overlook=false;
+    floor=-1;mode='garden';overlook=false;
     eye=[-2.5,groundAt(plan.terrain,-2.5,48)+5.35,48];
     face([10,eye[1]-5,119]);geometry();where();
   });
-  q('[data-hillside]').onclick=()=>{
-    floor=0;mode='overlook';overlook=true;
-    eye=[38,25,66];face([13,3,13]);geometry();where();
+  q('[data-rear]').onclick=q('[data-hillside]').onclick=()=>{
+    floor=1;mode='overlook';overlook=true;cut=false;layers.add('roof');
+    const distance=Math.max(36,25*canvas.clientHeight/Math.max(1,canvas.clientWidth));
+    eye=[15-.62*distance,11+.09*distance,39+.9*distance];face([15,7,37]);geometry();where();
   };
   q('[data-look-sun]').onclick=()=>{
     const [x,y,z]=solar.direction;
@@ -391,10 +404,10 @@ function createViewer(plan){
     document.body.classList.remove('house-active');keys.clear();
     document.querySelector('#house-open').focus();
   };
-  lighting();geometry();where();
+  lighting();
   return {show(){
     if(active)return;
     active=true;overlay.hidden=false;document.body.classList.add('house-active');
-    last=performance.now();canvas.focus();frame=requestAnimationFrame(tick);refresh();
+    q('[data-rear]').click();last=performance.now();canvas.focus();frame=requestAnimationFrame(tick);refresh();
   }};
 }

@@ -46,7 +46,7 @@ body.house-active{overflow:hidden}
   .house-title strong{font-size:13px}.house-title{min-width:70px;padding-inline:6px}
   .house-title span{font-size:10px}.house-top{gap:5px}
   .house-controls{bottom:max(12px,env(safe-area-inset-bottom))}
-  .house-tip{bottom:95px;max-width:47%;text-align:right;font-size:10px}
+  .house-tip{bottom:150px;max-width:47%;text-align:right;font-size:10px}
   #house-open{padding:5px;font-size:.71rem}
 }
 .house-light-list{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:8px 0}

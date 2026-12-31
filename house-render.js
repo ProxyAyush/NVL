@@ -40,7 +40,16 @@ const faceIndices=[
   [[-1,0,0],[0,2,6,4]],[[1,0,0],[1,5,7,3]],
   [[0,-1,0],[0,4,5,1]],[[0,1,0],[2,3,7,6]]
 ];
+function rotate(v,b,sign=1){
+  const [x,y,z]=v,a=sign*(b.roll||b.turn||b.tilt||0),c=Math.cos(a),s=Math.sin(a);
+  return b.tilt?[x,y*c-z*s,y*s+z*c]:b.turn?[x*c+z*s,y,z*c-x*s]:[x*c-y*s,y*c+x*s,z];
+}
 export function rayBox(origin,direction,box){
+  if(box.roll||box.turn||box.tilt){
+    const mid=vector.scale(vector.add(box.min,box.max),.5);
+    origin=vector.add(mid,rotate(vector.sub(origin,mid),box,-1));
+    direction=rotate(direction,box,-1);
+  }
   let lo=0,hi=Infinity;
   for(let i=0;i<3;i++){
     if(Math.abs(direction[i])<1e-8){
@@ -75,8 +84,22 @@ export function renderer(canvas,landscape=[]){
     void main(){n=normal;c=color;p=pos;glow=emit;shadow=light*vec4(pos,1.);gl_Position=camera*vec4(pos,1.);}
   `,`
     precision highp float; in vec3 n,c,p; in vec4 shadow; in float glow; out vec4 frag;
-    uniform vec3 sun; uniform sampler2D depth;
-    uniform vec3 lamps[12], roomMin[12], roomMax[12]; uniform int lampCount;
+    uniform vec3 sun,eye; uniform float sconces; uniform sampler2D depth;
+    float hash(vec2 v){
+      vec3 q=fract(v.xyx*vec3(.1031,.1030,.0973));
+      q+=dot(q,q.yzx+33.33);
+      return fract((q.x+q.y)*q.z);
+    }
+    float noise(vec2 v){
+      vec2 i=floor(v),f=fract(v);f=f*f*(3.-2.*f);
+      return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+    }
+    float joint(vec2 q,float t){
+      vec2 w=max(fwidth(q),vec2(.0001));
+      vec2 a=smoothstep(vec2(t)-w*.5,vec2(t)+w*.5,.5-abs(fract(q)-.5));
+      return mix(a.x*a.y,1.,smoothstep(.3,1.,max(w.x,w.y)));
+    }
+    uniform vec3 lamps[16], roomMin[16], roomMax[16]; uniform int lampCount;
     void main(){
       vec3 s=shadow.xyz*.5+.5;
       float lambert=max(0.,dot(n,sun));
@@ -88,17 +111,66 @@ export function renderer(canvas,landscape=[]){
         }
       }
       float daylight=smoothstep(-.12,.22,sun.y);
-      vec3 light=vec3(.48,.51,.55)*(.55+.45*daylight)+vec3(.75,.66,.51)*lambert*shade;
+      vec3 light=vec3(.405,.436,.48)*(.21+.79*daylight)+vec3(1.05,.84,.6)*lambert*shade;
       if(s.z>=1. || any(lessThan(s.xy,vec2(0.))) || any(greaterThan(s.xy,vec2(1.)))) light+=vec3(.6,.53,.39)*lambert*daylight;
-      for(int i=0;i<12;i++){
+      for(int i=0;i<16;i++){
         if(i>=lampCount)break;
         if(any(lessThan(p,roomMin[i]))||any(greaterThan(p,roomMax[i])))continue;
         vec3 delta=lamps[i]-p;
         float fade=13./(7.+dot(delta,delta));
         light+=vec3(1.12,.83,.50)*fade*(.23+.77*max(0.,dot(n,normalize(delta))));
       }
-      float grain=1.+.055*sin(p.z*17.+.32*sin(p.x*5.))*step(.08,c.r-c.b)*max(0.,n.y);
-      frag=vec4(pow(max(c*light*grain+glow*vec3(.87,.66,.35),0.),vec3(.93)),1.);
+      vec3 V=normalize(eye-p);
+      vec2 uv=abs(n.y)>.7?p.xz:(abs(n.x)>.7?p.zy:p.xy);
+      float dist=distance(p,eye);
+      float mat=floor(glow+.01);
+      vec3 base=c;
+      float gloss=.018;
+      float fine=noise(uv*36.);
+      if(mat==2.||mat==3.){
+        bool stone=mat==2.;
+        vec2 q=uv*(stone?vec2(.71,3.9):vec2(1.1,2.25));
+        q.x+=hash(vec2(floor(q.y),.31))*8.;
+        float piece=hash(floor(q));
+        base*= (.75+.51*piece)*(.60+.40*joint(q,.031))*(.79+.22*noise(uv*vec2(6,24))+.18*fine);
+        base+=vec3(.055,.052,.044)*smoothstep(.84,1.,fract(q.y))*joint(q,.02);
+        gloss=.12;
+      }else if(mat==1.){
+        vec2 q=uv*vec2(.13,1.61);
+        q.x+=hash(vec2(0.,floor(q.y)));
+        float g=uv.y*27.+1.8*noise(uv*vec2(.72,3.3));
+        base*=(.84+.25*hash(floor(q)))*(.63+.37*joint(q,.009))*(.84+.17*noise(vec2(uv.x,g))+.13*fine);
+        gloss=.1;
+      }else if(mat==4.){
+        base*= (.88+.15*hash(floor(uv*.55)))*(.72+.28*joint(uv*.55,.008))*(.96+.08*noise(uv*8.));
+        gloss=.14;
+      }else if(mat==0.){
+        base*=.91+.12*noise(uv*1.7)+.06*fine;
+        if(c.g>c.r*1.03)base*=.69+.53*noise(p.xz*.36)+.25*noise(uv*11.);
+      }else if(mat==7.){
+        vec2 st=p.xy+p.zy*vec2(.76,.23);
+        float foliage=.52*noise(st*2.1)+.31*noise(st*5.7)+.17*noise(st*14.);
+        if(foliage<.37)discard;
+        base*=.37+1.43*foliage;
+        light=mix(light,vec3(.57,.65,.63)*(.37+.63*daylight),.42);
+      }else if(mat==6.)base*=.91+.16*fine;
+      if(mat==5.){
+        vec3 R=reflect(-V,n);
+        float ridge=.06+.17*noise(R.xz*6.)+.04*noise(R.xz*21.);
+        vec3 env=mix(vec3(.13,.24,.16)+.16*noise(R.xy*40.),vec3(.77,.88,.99),smoothstep(ridge-.02,ridge+.02,R.y));
+        frag=vec4(env*(.33+.67*daylight)+vec3(1.,.74,.44)*pow(max(dot(R,sun),0.),65.),.16+.55*pow(1.-abs(dot(n,V)),3.));return;
+      }
+      float ao=1.;
+      if(abs(n.y)<.6&&p.y>=-10.01&&p.y<20.)ao=.70+.30*smoothstep(0.,1.5,mod(p.y+.015,10.));
+      float spec=pow(max(dot(n,normalize(sun+V)),0.),32.)*shade;
+      vec3 rgb=base*sqrt(max(light,.0))*ao+vec3(1.,.86,.69)*gloss*spec+max(glow-mat,0.)*vec3(1.6,1.08,.52);
+      for(int k=0;k<4;k++){
+        float x=k==0?.36:k==1?10.64:k==2?15.36:29.95;
+        vec3 d=p-vec3(x,5.94+10.*step(10.,p.y),34.8);
+        rgb+=vec3(.95,.54,.18)*exp(-2.4*length(d.xz)-.72*abs(d.y))*sconces;
+      }
+      float mist=1.-exp(-max(0.,dist-55.)*.0037);
+      frag=vec4(mix(rgb,vec3(.68,.77,.83)*(.18+.82*daylight),mist),1.);
     }
   `);
   const sky=program(`
@@ -137,20 +209,36 @@ export function renderer(canvas,landscape=[]){
   gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
   for(let i=0;i<4;i++){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,i===3?1:3,gl.FLOAT,false,40,i*12);}
   gl.enable(gl.DEPTH_TEST);
-  const uniforms=Object.fromEntries(['camera','light','sun','depth','lamps[0]','roomMin[0]','roomMax[0]','lampCount'].map(n=>[n,gl.getUniformLocation(lit,n)]));
+  const uniforms=Object.fromEntries(['sconces','eye','camera','light','sun','depth','lamps[0]','roomMin[0]','roomMax[0]','lampCount'].map(n=>[n,gl.getUniformLocation(lit,n)]));
   const skyUniform=Object.fromEntries(['forward','right','up','sun','aspect'].map(n=>[n,gl.getUniformLocation(sky,n)]));
   const depthLight=gl.getUniformLocation(depthProgram,'light');
-  let count=0,shadowDirty=true,camera,circuits=[];
+  let sconces=0,opaque=0,count=0,shadowDirty=true,camera,circuits=[];
   return {
     geometry(boxes,activeCircuits=[]){
-      circuits=activeCircuits.slice(0,12);
+      sconces=boxes.some(b=>b.glow)?1:0;
+      circuits=activeCircuits.slice(0,16);
       const data=[];
-      for(const box of boxes){
+      for(const box of [...boxes].sort((a,b)=>Number(a.finish==='glass')-Number(b.finish==='glass'))){
+        const mat=({wood:1,oak:1,stone:2,shingle:3,tile:4,glass:5,linen:6,upholstery:6})[box.finish]||0;
+        const center=vector.scale(vector.add(box.min,box.max),.5);
+        const half=vector.scale(vector.sub(box.max,box.min),.5);
+        const bevel=/cushion|mattress|pillow|sofa|quilt|seat|bowl|basin|shade/i.test(box.name)?Math.min(...half,.18)*.78:0;
+        const vertex=(local,normal)=>data.push(...vector.add(center,rotate(local,box)),...rotate(normal,box),...color,mat+(box.glow?.75:0));
         const color=[1,3,5].map(i=>parseInt(box.color.slice(i,i+2),16)/255);
-        for(const [normal,ids] of faceIndices)for(const i of [ids[0],ids[1],ids[2],ids[0],ids[2],ids[3]]){
-          const pos=[0,1,2].map(j=>((i>>j)&1?box.max:box.min)[j]);
-          data.push(...pos,...normal,...color,box.glow?1:0);
+        for(const [normal,ids] of faceIndices){
+          const point=i=>half.map((h,j)=>((i>>j)&1?h:-h));
+          if(!bevel){for(const i of [0,1,2,0,2,3])vertex(point(ids[i]),normal);continue;}
+          const axes=[0,1,2].filter(j=>!normal[j]);
+          const edge=half.map(h=>[-h,-h+bevel,h-bevel,h]);
+          for(let u=0;u<3;u++)for(let v=0;v<3;v++)for(const i of [0,1,3,0,3,2]){
+            const p=normal.map((n,j)=>n*half[j]);
+            p[axes[0]]=edge[axes[0]][u+i%2];p[axes[1]]=edge[axes[1]][v+(i>>1)];
+            const core=p.map((x,j)=>Math.sign(x)*Math.min(Math.abs(x),half[j]-bevel));
+            const N=vector.unit(vector.sub(p,core));
+            vertex(vector.add(core,vector.scale(N,bevel)),N);
+          }
         }
+        if(mat!==5)opaque=(landscape.length+data.length)/10;
       }
       const vertices=new Float32Array(landscape.length+data.length);
       vertices.set(landscape);
@@ -171,7 +259,7 @@ export function renderer(canvas,landscape=[]){
       if(shadowDirty&&sun[1]>0){
         gl.bindFramebuffer(gl.FRAMEBUFFER,framebuffer);gl.viewport(0,0,size,size);
         gl.clear(gl.DEPTH_BUFFER_BIT);gl.useProgram(depthProgram);
-        gl.uniformMatrix4fv(depthLight,false,light);gl.drawArrays(gl.TRIANGLES,0,count);
+        gl.uniformMatrix4fv(depthLight,false,light);gl.drawArrays(gl.TRIANGLES,0,opaque);
       }
       shadowDirty=false;
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,w,h);
@@ -189,8 +277,12 @@ export function renderer(canvas,landscape=[]){
         gl.uniform3fv(uniforms['roomMax[0]'],circuits.flatMap(c=>c.max));
       }
       gl.uniformMatrix4fv(uniforms.camera,false,camera);gl.uniformMatrix4fv(uniforms.light,false,light);
-      gl.uniform3fv(uniforms.sun,sun);gl.uniform1i(uniforms.depth,0);
-      gl.bindTexture(gl.TEXTURE_2D,depth);gl.drawArrays(gl.TRIANGLES,0,count);
+      gl.uniform1f(uniforms.sconces,sconces);gl.uniform3fv(uniforms.eye,eye);gl.uniform3fv(uniforms.sun,sun);gl.uniform1i(uniforms.depth,0);
+      gl.bindTexture(gl.TEXTURE_2D,depth);gl.drawArrays(gl.TRIANGLES,0,opaque);
+      gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);gl.enable(gl.CULL_FACE);gl.cullFace(gl.FRONT);
+      gl.drawArrays(gl.TRIANGLES,opaque,count-opaque);
+      gl.disable(gl.CULL_FACE);gl.depthMask(true);gl.disable(gl.BLEND);
     },
     project(point){
       if(!camera)return null;
